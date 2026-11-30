@@ -36,7 +36,12 @@ import type {
   ToastItem,
   VocabDeck,
 } from './types';
-import { makeWordId, normalizeGoogleSheetCsvUrl, parseWordRowsFromText } from './utils/helpers';
+import {
+  extractSchoolMetaFromRows,
+  makeWordId,
+  normalizeGoogleSheetCsvUrl,
+  parseWordRowsFromText,
+} from './utils/helpers';
 
 const STORAGE_KEY = 'vocabmaster_app_state_v1';
 const SESSION_KEY = 'vocabmaster_session_v1';
@@ -102,6 +107,9 @@ export default function App() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ decks, students, settings }));
     } catch {
       // ignore
+    }
+    if (settings.orgName) {
+      document.title = `${settings.orgName} — VocabMaster`;
     }
   }, [decks, students, settings]);
 
@@ -312,7 +320,22 @@ export default function App() {
           }
           return next;
         });
-        showToast(`구글 시트에서 최신 영단어 ${rows.length}건을 반영했습니다.`, 'success');
+        const meta = extractSchoolMetaFromRows(rows);
+        if (meta.schoolName || meta.schoolLogoUrl) {
+          setSettings((prev) => ({
+            ...prev,
+            ...(meta.schoolName ? { orgName: meta.schoolName } : {}),
+            ...(meta.schoolLogoUrl && !prev.orgLogo.startsWith('data:')
+              ? { orgLogo: meta.schoolLogoUrl }
+              : {}),
+          }));
+        }
+        showToast(
+          meta.schoolName
+            ? `[${meta.schoolName}] 구글 시트에서 영단어 ${rows.length}건을 반영했습니다.`
+            : `구글 시트에서 최신 영단어 ${rows.length}건을 반영했습니다.`,
+          'success'
+        );
         return true;
       } catch {
         if (!silent) {
@@ -406,6 +429,14 @@ export default function App() {
       }
       return next;
     });
+    const meta = extractSchoolMetaFromRows(rows);
+    if (meta.schoolName || meta.schoolLogoUrl) {
+      setSettings((prev) => ({
+        ...prev,
+        ...(meta.schoolName ? { orgName: meta.schoolName } : {}),
+        ...(meta.schoolLogoUrl ? { orgLogo: meta.schoolLogoUrl } : {}),
+      }));
+    }
     showToast(`${rows.length}개의 영단어가 단어장에 등록되었습니다.`, 'success');
   };
 
@@ -537,17 +568,25 @@ export default function App() {
                   if (session.role === 'student') setStudentTab('decks');
                   else setAdminTab('dashboard');
                 }}
-                className="flex items-center gap-2.5 text-left"
+                className="flex items-center gap-2.5 text-left min-w-0"
               >
-                <div className="w-9 h-9 rounded-xl bg-[#1B365D] text-white flex items-center justify-center shrink-0">
-                  <GraduationCap className="w-5 h-5 text-sky-200" />
-                </div>
-                <div>
-                  <div className="text-sm sm:text-base font-extrabold text-[#1B365D] leading-tight">
-                    VocabMaster
+                {settings.orgLogo ? (
+                  <img
+                    src={settings.orgLogo}
+                    alt={`${settings.orgName} 로고`}
+                    className="w-9 h-9 rounded-full object-contain bg-white border border-slate-200 p-0.5 shadow-xs shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-[#1B365D] text-white flex items-center justify-center shrink-0">
+                    <GraduationCap className="w-5 h-5 text-sky-200" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-sm sm:text-base font-extrabold text-[#1B365D] leading-tight truncate">
+                    {settings.orgName}
                   </div>
                   <div className="hidden sm:block text-[11px] text-slate-500 leading-tight">
-                    {settings.orgName}
+                    VocabMaster 영어 단어 학습 플랫폼
                   </div>
                 </div>
               </button>

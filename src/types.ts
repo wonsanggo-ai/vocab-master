@@ -57,6 +57,7 @@ export interface Student {
 
 export interface AppSettings {
   orgName: string;
+  orgLogo: string; // Data URL (uploaded image) or external image URL
   passThreshold: number;
   adminId: string;
   adminPw: string;
@@ -85,6 +86,8 @@ export interface ParsedWordRow {
   exampleEn: string;
   exampleKo: string;
   badgeName: string;
+  schoolName?: string;
+  schoolLogoUrl?: string;
 }
 
 export interface ParsedStudentRow {

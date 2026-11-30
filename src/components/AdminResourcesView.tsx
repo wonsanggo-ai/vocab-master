@@ -78,7 +78,7 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
 
   const handleDownloadTemplate = () => {
     downloadCsvFile('VocabMaster_단어장_템플릿.csv', [
-      ['단어장명', '레벨', '단원', '영단어', '발음기호', '품사', '뜻', '영어예문', '한글해석', '뱃지이름'],
+      ['단어장명', '레벨', '단원', '영단어', '발음기호', '품사', '뜻', '영어예문', '한글해석', '뱃지이름', '학교명', '학교로고URL'],
       [
         '초등 필수 파닉스',
         '초등·기초',
@@ -90,6 +90,8 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
         'Reading books takes us on an exciting adventure.',
         '책을 읽는 것은 우리를 신나는 모험으로 데려간다.',
         '초등 어휘 마스터',
+        'OO고등학교',
+        '',
       ],
     ]);
     showToast('단어장 CSV 템플릿이 다운로드되었습니다.', 'success');
@@ -274,6 +276,8 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
                 <th className="py-2.5 px-3">영어예문</th>
                 <th className="py-2.5 px-3">한글해석</th>
                 <th className="py-2.5 px-3">뱃지이름</th>
+                <th className="py-2.5 px-3 bg-[#005596]">학교명(선택)</th>
+                <th className="py-2.5 px-3 bg-[#005596]">학교로고URL(선택)</th>
               </tr>
             </thead>
             <tbody className="bg-slate-50 text-slate-700">
@@ -288,6 +292,8 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
                 <td className="py-2 px-3">Change is inevitable.</td>
                 <td className="py-2 px-3">변화는 피할 수 없다.</td>
                 <td className="py-2 px-3">수능 마스터</td>
+                <td className="py-2 px-3 font-bold text-[#1B365D]">OO고등학교</td>
+                <td className="py-2 px-3 text-slate-400">https://...</td>
               </tr>
             </tbody>
           </table>

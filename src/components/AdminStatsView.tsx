@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { BarChart3, RotateCcw, Save } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BarChart3, GraduationCap, ImagePlus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import type { AppSettings, Student, VocabDeck } from '../types';
+import { resizeImageFileToDataUrl } from '../utils/helpers';
 
 interface AdminStatsViewProps {
   students: Student[];
@@ -18,11 +19,36 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   onResetAllData,
 }) => {
   const [orgName, setOrgName] = useState(settings.orgName);
+  const [orgLogo, setOrgLogo] = useState(settings.orgLogo || '');
+  const [logoError, setLogoError] = useState('');
   const [passThreshold, setPassThreshold] = useState(settings.passThreshold);
   const [adminId, setAdminId] = useState(settings.adminId);
   const [adminPw, setAdminPw] = useState(settings.adminPw);
   const [ttsAccent, setTtsAccent] = useState<'en-US' | 'en-GB'>(settings.ttsAccent);
   const [ttsRate, setTtsRate] = useState(settings.ttsRate);
+
+  useEffect(() => {
+    setOrgName(settings.orgName);
+    setOrgLogo(settings.orgLogo || '');
+  }, [settings.orgName, settings.orgLogo]);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoError('');
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, 256);
+      setOrgLogo(dataUrl);
+      onUpdateSettings({
+        ...settings,
+        orgName: orgName.trim() || settings.orgName,
+        orgLogo: dataUrl,
+      });
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : '로고 업로드에 실패했습니다.');
+    }
+    e.target.value = '';
+  };
 
   const deckStats = decks.map((d) => {
     const total = d.words.length;
@@ -46,6 +72,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
     onUpdateSettings({
       ...settings,
       orgName: orgName.trim() || 'VocabMaster 영어 학습실',
+      orgLogo: orgLogo.trim(),
       passThreshold: Math.min(100, Math.max(50, Number(passThreshold) || 80)),
       adminId: adminId.trim() || 'teacher',
       adminPw: adminPw.trim() || '1234',
@@ -95,8 +122,64 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* School Logo Direct Upload */}
+          <div className="sm:col-span-2 p-4 rounded-2xl bg-slate-50 border border-[#DCE1E7] flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="w-16 h-16 rounded-full bg-white border-2 border-[#DCE1E7] shadow-xs flex items-center justify-center overflow-hidden shrink-0">
+              {orgLogo ? (
+                <img
+                  src={orgLogo}
+                  alt="학교 로고 미리보기"
+                  className="w-14 h-14 object-contain"
+                />
+              ) : (
+                <GraduationCap className="w-8 h-8 text-[#1B365D]" />
+              )}
+            </div>
+            <div className="flex-1 space-y-2 min-w-0">
+              <div>
+                <div className="text-sm font-extrabold text-[#1B365D]">학교 · 기관 로고 설정</div>
+                <p className="text-xs text-slate-500">
+                  PNG/JPG/SVG 로고 파일을 직접 업로드하면 자동 최적화되어 로그인 화면과 상단 헤더에 즉시 표시됩니다. (구글 시트의 <code>학교로고URL</code> 열로도 설정 가능)
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-bold cursor-pointer transition">
+                  <ImagePlus className="w-4 h-4" /> 로고 이미지 직접 업로드
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                </label>
+                {orgLogo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrgLogo('');
+                      onUpdateSettings({ ...settings, orgLogo: '' });
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> 기본 아이콘으로 복원
+                  </button>
+                )}
+              </div>
+              <input
+                type="url"
+                value={orgLogo.startsWith('data:') ? '' : orgLogo}
+                onChange={(e) => setOrgLogo(e.target.value)}
+                placeholder="또는 외부 로고 이미지 URL 붙여넣기 (https://...)"
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+              />
+              {logoError && <p className="text-xs text-rose-600 font-semibold">{logoError}</p>}
+            </div>
+          </div>
+
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">기관 / 학급명</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              학교 / 기관명 (구글 시트 <code>학교명</code> 열 연동)
+            </label>
             <input
               type="text"
               value={orgName}

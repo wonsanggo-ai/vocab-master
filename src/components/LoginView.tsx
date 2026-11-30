@@ -57,14 +57,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="relative z-10">
             <div className="flex items-center justify-between gap-2 pb-4 mb-5 border-b border-white/15">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                  <GraduationCap className="w-6 h-6 text-sky-200" />
-                </div>
+                {settings.orgLogo ? (
+                  <img
+                    src={settings.orgLogo}
+                    alt={`${settings.orgName} 로고`}
+                    className="w-12 h-12 rounded-full object-contain bg-white p-1 shadow-sm shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                    <GraduationCap className="w-6 h-6 text-sky-200" />
+                  </div>
+                )}
                 <div>
                   <div className="text-xs font-bold tracking-[0.16em] uppercase text-sky-200">
                     UNIVERSAL ENGLISH VOCABULARY
                   </div>
-                  <div className="text-xs text-slate-300">{settings.orgName}</div>
+                  <div className="text-sm font-extrabold text-white">{settings.orgName}</div>
                 </div>
               </div>
               <span className="px-2.5 py-1 rounded-md bg-white/10 border border-white/15 text-[11px] font-semibold text-sky-100">
@@ -73,10 +81,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
 
             <div className="text-xs font-bold tracking-[0.18em] uppercase text-sky-300 mb-2">
-              VOCABMASTER LEARNING PLATFORM
+              {settings.orgName}
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-              범용 영어 단어 학습 플랫폼
+              영어 단어 학습 플랫폼
               <br />
               <span className="text-sky-200 text-2xl sm:text-3xl font-bold">
                 보카마스터 (VocabMaster)
@@ -129,7 +137,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="text-[11px] font-extrabold tracking-[0.14em] uppercase text-[#005596]">
               SIGN IN
             </div>
-            <h2 className="text-xl font-extrabold text-[#1B365D] mt-0.5">VocabMaster 통합 로그인</h2>
+            <h2 className="text-xl font-extrabold text-[#1B365D] mt-0.5">
+              {settings.orgName} 통합 로그인
+            </h2>
             <div className="h-0.5 w-11 bg-[#005596] rounded-full mt-2" />
           </div>
 

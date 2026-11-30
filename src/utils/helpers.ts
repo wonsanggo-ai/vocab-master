@@ -209,9 +209,16 @@ export function parseWordRowsFromText(text: string): ParsedWordRow[] {
     header.some((h) => h.includes('단어장') || h.includes('영단어') || h.includes('word') || h.includes('뜻'));
   const dataRows = hasHeader ? rows.slice(1) : rows;
 
+  const schoolColIdx = hasHeader
+    ? header.findIndex((h) => h.includes('학교명') || h.includes('기관명') || h === 'school')
+    : 10;
+  const logoColIdx = hasHeader
+    ? header.findIndex((h) => h.includes('로고') || h.includes('logo'))
+    : 11;
+
   const parsed: ParsedWordRow[] = [];
   for (const r of dataRows) {
-    // Expected columns: 단어장명, 레벨, 단원, 영단어, 발음기호, 품사, 뜻, 영어예문, 한글해석, 뱃지이름
+    // Expected columns: 단어장명, 레벨, 단원, 영단어, 발음기호, 품사, 뜻, 영어예문, 한글해석, 뱃지이름, [학교명], [학교로고URL]
     const deckName = (r[0] || '').trim();
     const level = (r[1] || '기타').trim() || '기타';
     const unit = (r[2] || 'Day 01').trim() || 'Day 01';
@@ -222,10 +229,71 @@ export function parseWordRowsFromText(text: string): ParsedWordRow[] {
     const exampleEn = (r[7] || '').trim();
     const exampleKo = (r[8] || '').trim();
     const badgeName = (r[9] || `${deckName} 마스터`).trim();
+    const schoolName = (schoolColIdx >= 0 ? r[schoolColIdx] : r[10] || '').trim();
+    const schoolLogoUrl = (logoColIdx >= 0 ? r[logoColIdx] : r[11] || '').trim();
     if (!deckName || !word || !meaning) continue;
-    parsed.push({ deckName, level, unit, word, phonetic, pos, meaning, exampleEn, exampleKo, badgeName });
+    parsed.push({
+      deckName,
+      level,
+      unit,
+      word,
+      phonetic,
+      pos,
+      meaning,
+      exampleEn,
+      exampleKo,
+      badgeName,
+      ...(schoolName ? { schoolName } : {}),
+      ...(schoolLogoUrl ? { schoolLogoUrl } : {}),
+    });
   }
   return parsed;
+}
+
+export function extractSchoolMetaFromRows(rows: ParsedWordRow[]): {
+  schoolName?: string;
+  schoolLogoUrl?: string;
+} {
+  let schoolName = '';
+  let schoolLogoUrl = '';
+  for (const r of rows) {
+    if (!schoolName && r.schoolName) schoolName = r.schoolName;
+    if (!schoolLogoUrl && r.schoolLogoUrl) schoolLogoUrl = r.schoolLogoUrl;
+    if (schoolName && schoolLogoUrl) break;
+  }
+  return {
+    ...(schoolName ? { schoolName } : {}),
+    ...(schoolLogoUrl ? { schoolLogoUrl } : {}),
+  };
+}
+
+export function resizeImageFileToDataUrl(file: File, maxSize = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('유효한 이미지 형식이 아닙니다.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function parseStudentRowsFromText(text: string): ParsedStudentRow[] {
