@@ -29,7 +29,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const trimmed = stuId.trim();
     const found = students.find((s) => s.id.toLowerCase() === trimmed.toLowerCase());
     if (!found) {
-      showToast('등록되지 않은 학생 아이디입니다. 담당 선생님께 문의하거나 체험 아이디(10101)를 사용해 보세요.', 'error');
+      showToast('등록되지 않은 학생 아이디입니다. 담당 선생님께 문의해 주세요.', 'error');
       return;
     }
     if (found.password && found.password !== stuPw.trim()) {
@@ -216,20 +216,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 <LogIn className="w-4 h-4" /> 영어 단어 학습 시작하기
               </button>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed space-y-1.5">
-                <div>
-                  데모 학생 계정: <strong className="text-[#1B365D]">10101</strong> (김민준) ·{' '}
-                  <strong className="text-[#1B365D]">20101</strong> (강현우) · 비밀번호 없음
-                </div>
-                <div className="flex gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => onStudentLogin('10101', remember)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-[#005596]"
-                  >
-                    10101 바로 체험 →
-                  </button>
-                </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed">
+                본인의 <strong className="text-slate-800">학번(아이디)</strong>으로 로그인하세요. 계정이 보이지 않거나 비밀번호를 잊은 경우 담당 선생님께 문의해 주세요.
               </div>
             </form>
           ) : (
@@ -242,9 +230,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   id="admin-id"
                   type="text"
                   required
+                  autoComplete="username"
                   value={adminId}
                   onChange={(e) => setAdminId(e.target.value)}
-                  placeholder="관리자(admin) 또는 교사(teacher)"
+                  placeholder="교사 또는 관리자 아이디를 입력하세요"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#005596]"
                 />
               </div>
@@ -256,9 +245,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   id="admin-pw"
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={adminPw}
                   onChange={(e) => setAdminPw(e.target.value)}
-                  placeholder="비밀번호 입력"
+                  placeholder="비밀번호를 입력하세요"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#005596]"
                 />
               </div>
@@ -268,29 +258,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 <ShieldCheck className="w-4 h-4" /> 교사 · 관리자 대시보드 입장
               </button>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed space-y-2">
-                <div>
-                  • <strong>관리자 계정</strong>: <strong className="text-[#1B365D]">{settings.superAdminId}</strong> /{' '}
-                  <strong className="text-[#1B365D]">{settings.superAdminPw}</strong>
-                  <br />• <strong>교사 계정</strong>: <strong className="text-[#1B365D]">{settings.adminId}</strong> /{' '}
-                  <strong className="text-[#1B365D]">{settings.adminPw}</strong>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onAdminLogin('superadmin')}
-                    className="px-2.5 py-1 rounded-lg bg-[#1B365D] text-white hover:bg-[#005596] text-[11px] font-bold"
-                  >
-                    관리자 바로 체험 →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAdminLogin('teacher')}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-[#005596]"
-                  >
-                    교사 바로 체험 →
-                  </button>
-                </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed">
+                교사·관리자 전용 계정으로 로그인하면{' '}
+                <strong className="text-slate-800">
+                  담당 학반 대시보드, 단어장 리소스 편집, 학생 명렬 및 설정 관리
+                </strong>{' '}
+                기능을 이용할 수 있습니다.
               </div>
             </form>
           )}

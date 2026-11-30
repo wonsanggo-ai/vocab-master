@@ -216,7 +216,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">관리자 비밀번호 (Admin)</label>
             <input
-              type="text"
+              type="password"
               value={superAdminPw}
               onChange={(e) => setSuperAdminPw(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
@@ -234,7 +234,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">교사 비밀번호 (Teacher)</label>
             <input
-              type="text"
+              type="password"
               value={adminPw}
               onChange={(e) => setAdminPw(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
