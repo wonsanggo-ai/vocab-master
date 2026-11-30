@@ -209,14 +209,21 @@ export const StudentDecksView: React.FC<StudentDecksViewProps> = ({
 
                   {/* Sample Word Chips */}
                   <div className="mt-3.5 flex flex-wrap gap-1.5">
-                    {deck.words.slice(0, 4).map((w) => (
-                      <span
-                        key={w.id}
-                        className="px-2 py-0.5 rounded-md bg-slate-50 border border-[#DCE1E7] text-[11px] font-semibold text-slate-700"
-                      >
-                        {w.word}
-                      </span>
-                    ))}
+                    {Array.from({ length: Math.min(4, deck.words.length) }, (_, idx) => {
+                      const pickIdx =
+                        deck.words.length <= 4
+                          ? idx
+                          : Math.floor(((idx + 0.5) * deck.words.length) / 4);
+                      const w = deck.words[pickIdx];
+                      return (
+                        <span
+                          key={w.id}
+                          className="px-2 py-0.5 rounded-md bg-slate-50 border border-[#DCE1E7] text-[11px] font-semibold text-slate-700"
+                        >
+                          {w.word}
+                        </span>
+                      );
+                    })}
                     {deck.words.length > 4 && (
                       <span className="px-1.5 py-0.5 text-[11px] text-slate-400">
                         +{deck.words.length - 4}

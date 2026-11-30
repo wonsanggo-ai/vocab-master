@@ -45,8 +45,10 @@ export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
   const deck = decks.find((d) => d.id === activeDeckId) || decks[0];
   const [unitFilter, setUnitFilter] = useState<string>('all');
   const [onlyUnmemorized, setOnlyUnmemorized] = useState(false);
-  const [shuffled, setShuffled] = useState(false);
-  const [shuffledOrder, setShuffledOrder] = useState<string[]>([]);
+  const [shuffled, setShuffled] = useState(true);
+  const [shuffledOrder, setShuffledOrder] = useState<string[]>(() =>
+    deck ? shuffleArray(deck.words.map((w) => w.id)) : []
+  );
   const [reverseMode, setReverseMode] = useState(false); // false: EN->KO, true: KO->EN
   const [studyMode, setStudyMode] = useState<'flashcard' | 'list'>('flashcard');
   const [cardIndex, setCardIndex] = useState(0);
@@ -68,8 +70,8 @@ export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
     setUnitFilter('all');
     setCardIndex(0);
     setFlipped(false);
-    setShuffledOrder([]);
-  }, [activeDeckId]);
+    setShuffledOrder(deck ? shuffleArray(deck.words.map((w) => w.id)) : []);
+  }, [activeDeckId, deck?.words.length]);
 
   const isWrongReview = wrongOnlyIds.length > 0;
 
@@ -471,8 +473,21 @@ export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
                   : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              <Shuffle className="w-3.5 h-3.5" /> {shuffled ? '섞기 켜짐' : '카드 섞기'}
+              <Shuffle className="w-3.5 h-3.5" /> {shuffled ? '랜덤 순서 (켜짐)' : '순서대로 보기'}
             </button>
+            {shuffled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShuffledOrder(shuffleArray(deck.words.map((w) => w.id)));
+                  setCardIndex(0);
+                  setFlipped(false);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border border-sky-200 bg-sky-50 text-[#005596] hover:bg-sky-100 transition"
+              >
+                다시 섞기
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
