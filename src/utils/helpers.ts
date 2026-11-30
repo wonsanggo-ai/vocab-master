@@ -191,12 +191,12 @@ export function parseDelimitedText(text: string): string[][] {
 export function normalizeGoogleSheetCsvUrl(rawUrl: string): string {
   const url = (rawUrl || '').trim();
   if (!url) return '';
-  if (url.includes('output=csv') || url.includes('format=csv')) return url;
+  if (url.includes('output=csv') || url.includes('format=csv') || url.includes('tqx=out:csv')) return url;
   const match = url.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (match) {
     const gidMatch = url.match(/gid=(\d+)/);
     const gidPart = gidMatch ? `&gid=${gidMatch[1]}` : '';
-    return `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv${gidPart}`;
+    return `https://docs.google.com/spreadsheets/d/${match[1]}/gviz/tq?tqx=out:csv${gidPart}`;
   }
   return url;
 }

@@ -56,7 +56,14 @@ function loadPersistedData(): {
           Array.isArray(parsed.students) && parsed.students.length > 0
             ? parsed.students
             : DEFAULT_STUDENTS,
-        settings: parsed.settings ? { ...DEFAULT_SETTINGS, ...parsed.settings } : DEFAULT_SETTINGS,
+        settings: parsed.settings
+          ? {
+              ...DEFAULT_SETTINGS,
+              ...parsed.settings,
+              liveWordsSheetUrl:
+                parsed.settings.liveWordsSheetUrl || DEFAULT_SETTINGS.liveWordsSheetUrl,
+            }
+          : DEFAULT_SETTINGS,
       };
     }
   } catch {

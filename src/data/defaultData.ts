@@ -16,7 +16,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   adminPw: '1234',
   ttsAccent: 'en-US',
   ttsRate: 0.95,
-  liveWordsSheetUrl: '',
+  liveWordsSheetUrl:
+    'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv',
   liveStudentsSheetUrl: '',
 };
 
