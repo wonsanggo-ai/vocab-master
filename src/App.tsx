@@ -43,8 +43,37 @@ import {
   parseWordRowsFromText,
 } from './utils/helpers';
 
-const STORAGE_KEY = 'vocabmaster_app_state_v1';
+const STORAGE_KEY = 'vocabmaster_app_state_v2';
 const SESSION_KEY = 'vocabmaster_session_v1';
+
+function buildDecksFromRows(rows: ParsedWordRow[], sourceLabel: string): VocabDeck[] {
+  const result: VocabDeck[] = [];
+  for (const r of rows) {
+    let target = result.find((d) => d.name === r.deckName);
+    if (!target) {
+      target = {
+        id: `deck-${result.length + 1}-${r.deckName.replace(/[^a-zA-Z0-9가-힣]/g, '')}`,
+        name: r.deckName,
+        level: r.level || '기타',
+        badgeName: r.badgeName || `${r.deckName} 마스터`,
+        sourceType: sourceLabel,
+        words: [],
+      };
+      result.push(target);
+    }
+    target.words.push({
+      id: `w-${result.indexOf(target) + 1}-${target.words.length + 1}`,
+      unit: r.unit,
+      word: r.word,
+      phonetic: r.phonetic,
+      pos: r.pos,
+      meaning: r.meaning,
+      exampleEn: r.exampleEn,
+      exampleKo: r.exampleKo,
+    });
+  }
+  return result;
+}
 
 function loadPersistedData(): {
   decks: VocabDeck[];
@@ -278,48 +307,13 @@ export default function App() {
           if (!silent) showToast('시트에서 유효한 영단어 행을 찾지 못했습니다. 열 구성을 확인해 주세요.', 'warning');
           return false;
         }
-        setDecks((prev) => {
-          const next = prev.map((d) => ({ ...d, words: d.words.slice() }));
-          for (const r of rows) {
-            let target = next.find((d) => d.name === r.deckName);
-            if (!target) {
-              target = {
-                id: makeWordId('deck'),
-                name: r.deckName,
-                level: r.level || '기타',
-                badgeName: r.badgeName || `${r.deckName} 마스터`,
-                sourceType: '구글 시트 실시간 연동',
-                words: [],
-              };
-              next.push(target);
-            } else {
-              target.sourceType = '구글 시트 실시간 연동';
-            }
-            const existingWord = target.words.find(
-              (w) => w.word.toLowerCase() === r.word.toLowerCase()
-            );
-            if (existingWord) {
-              existingWord.unit = r.unit;
-              existingWord.phonetic = r.phonetic || existingWord.phonetic;
-              existingWord.pos = r.pos || existingWord.pos;
-              existingWord.meaning = r.meaning;
-              existingWord.exampleEn = r.exampleEn || existingWord.exampleEn;
-              existingWord.exampleKo = r.exampleKo || existingWord.exampleKo;
-            } else {
-              target.words.push({
-                id: makeWordId('w'),
-                unit: r.unit,
-                word: r.word,
-                phonetic: r.phonetic,
-                pos: r.pos,
-                meaning: r.meaning,
-                exampleEn: r.exampleEn,
-                exampleKo: r.exampleKo,
-              });
-            }
-          }
-          return next;
-        });
+        const builtDecks = buildDecksFromRows(rows, '구글 시트 실시간 연동');
+        if (builtDecks.length > 0) {
+          setDecks(builtDecks);
+          setActiveDeckId((prevId) =>
+            builtDecks.some((d) => d.id === prevId) ? prevId : builtDecks[0].id
+          );
+        }
         const meta = extractSchoolMetaFromRows(rows);
         if (meta.schoolName || meta.schoolLogoUrl) {
           setSettings((prev) => ({
@@ -368,7 +362,33 @@ export default function App() {
 
     const urlToSync = paramSheet || settings.liveWordsSheetUrl;
     if (urlToSync) {
-      void syncWordsFromSheetUrl(urlToSync, true);
+      void syncWordsFromSheetUrl(urlToSync, true).then((ok) => {
+        if (!ok) {
+          fetch('./curriculum-vocab.csv')
+            .then((r) => (r.ok ? r.text() : ''))
+            .then((txt) => {
+              const fallbackRows = parseWordRowsFromText(txt);
+              if (fallbackRows.length > 0) {
+                const built = buildDecksFromRows(fallbackRows, '2022 개정 기본 어휘');
+                setDecks(built);
+                setActiveDeckId(built[0].id);
+              }
+            })
+            .catch(() => {});
+        }
+      });
+    } else {
+      fetch('./curriculum-vocab.csv')
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((txt) => {
+          const fallbackRows = parseWordRowsFromText(txt);
+          if (fallbackRows.length > 0) {
+            const built = buildDecksFromRows(fallbackRows, '2022 개정 기본 어휘');
+            setDecks(built);
+            setActiveDeckId(built[0].id);
+          }
+        })
+        .catch(() => {});
     }
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
