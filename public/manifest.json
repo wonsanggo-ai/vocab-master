@@ -1,0 +1,10 @@
+{
+  "name": "VocabMaster — 범용 영어 단어 학습 플랫폼",
+  "short_name": "VocabMaster",
+  "description": "학급·그룹·개인을 위한 영어 단어 플래시카드, 집중모드, 영어 특화 퀴즈, 구글 시트 연동 학습 앱",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F5F7FA",
+  "theme_color": "#1B365D",
+  "icons": []
+}

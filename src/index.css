@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+:root {
+  --vm-navy: #1B365D;
+  --vm-navy-deep: #0F2C59;
+  --vm-blue: #005596;
+  --vm-surface: #F5F7FA;
+  --vm-border: #DCE1E7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  font-family: 'Pretendard Variable', 'Pretendard', 'Inter', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
+  overflow-x: hidden;
+}
+
+/* 3D Flashcard Flip */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.flip-card-inner {
+  display: grid;
+  position: relative;
+  width: 100%;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-style: preserve-3d;
+}
+
+.flip-card-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  grid-area: 1 / 1;
+  min-height: 340px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 1.25rem;
+}
+
+.flip-back {
+  transform: rotateY(180deg);
+}
+
+/* Focus Mode Animations */
+@keyframes focusFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes focusCardZoom {
+  from {
+    opacity: 0.6;
+    transform: scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes focusBarShrink {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.study-focus-overlay {
+  animation: focusFadeIn 0.24s ease-out forwards;
+}
+
+.study-focus-card {
+  animation: focusCardZoom 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.toast-enter {
+  animation: toastSlideUp 0.22s ease-out forwards;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
