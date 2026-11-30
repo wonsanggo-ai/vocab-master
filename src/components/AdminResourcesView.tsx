@@ -1,23 +1,37 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Check,
   ClipboardPaste,
   Copy,
   Download,
-  Eye,
   Link2,
+  Pencil,
+  Plus,
   RefreshCw,
+  Search,
   Share2,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { LEVEL_STYLES } from '../data/defaultData';
-import type { AppSettings, ParsedWordRow, VocabDeck } from '../types';
+import type { AppSettings, ParsedWordRow, VocabDeck, VocabWord } from '../types';
 import {
   downloadCsvFile,
+  getDeckUnits,
   normalizeGoogleSheetCsvUrl,
   parseWordRowsFromText,
 } from '../utils/helpers';
+
+interface WordFormState {
+  unit: string;
+  word: string;
+  phonetic: string;
+  pos: string;
+  meaning: string;
+  exampleEn: string;
+  exampleKo: string;
+}
 
 interface AdminResourcesViewProps {
   decks: VocabDeck[];
@@ -26,6 +40,9 @@ interface AdminResourcesViewProps {
   onImportWords: (rows: ParsedWordRow[], sourceLabel: string) => void;
   onSaveLiveSheetUrl: (url: string) => Promise<void>;
   onSyncLiveSheetNow: () => Promise<void>;
+  onAddWord: (deckId: string, wordData: WordFormState) => void;
+  onUpdateWord: (deckId: string, wordId: string, wordData: WordFormState) => void;
+  onDeleteWord: (deckId: string, wordId: string) => void;
   onDeleteDeck: (deckId: string) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -44,6 +61,9 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
   onImportWords,
   onSaveLiveSheetUrl,
   onSyncLiveSheetNow,
+  onAddWord,
+  onUpdateWord,
+  onDeleteWord,
   onDeleteDeck,
   showToast,
 }) => {
@@ -51,7 +71,104 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
   const [sheetUrl, setSheetUrl] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [previewRows, setPreviewRows] = useState<ParsedWordRow[]>([]);
-  const [inspectDeck, setInspectDeck] = useState<VocabDeck | null>(null);
+  const [inspectDeckId, setInspectDeckId] = useState<string | null>(null);
+  const [wordSearch, setWordSearch] = useState('');
+  const [wordUnitFilter, setWordUnitFilter] = useState('all');
+  const [visibleLimit, setVisibleLimit] = useState(60);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addForm, setAddForm] = useState<WordFormState>({
+    unit: 'A 단원',
+    word: '',
+    phonetic: '',
+    pos: 'v.',
+    meaning: '',
+    exampleEn: '',
+    exampleKo: '',
+  });
+  const [editingWordId, setEditingWordId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<WordFormState>({
+    unit: '',
+    word: '',
+    phonetic: '',
+    pos: '',
+    meaning: '',
+    exampleEn: '',
+    exampleKo: '',
+  });
+
+  const inspectDeck = useMemo(
+    () => (inspectDeckId ? decks.find((d) => d.id === inspectDeckId) || null : null),
+    [decks, inspectDeckId]
+  );
+
+  const inspectUnits = useMemo(() => getDeckUnits(inspectDeck), [inspectDeck]);
+
+  const filteredInspectWords = useMemo(() => {
+    if (!inspectDeck) return [];
+    const q = wordSearch.trim().toLowerCase();
+    return inspectDeck.words.filter((w) => {
+      const matchUnit = wordUnitFilter === 'all' || w.unit === wordUnitFilter;
+      const matchQ =
+        !q ||
+        w.word.toLowerCase().includes(q) ||
+        w.meaning.toLowerCase().includes(q) ||
+        w.unit.toLowerCase().includes(q);
+      return matchUnit && matchQ;
+    });
+  }, [inspectDeck, wordSearch, wordUnitFilter]);
+
+  const exportDecksToCsv = (targetDecks: VocabDeck[], filename: string) => {
+    const header = [
+      '단어장명',
+      '레벨',
+      '단원',
+      '영단어',
+      '발음기호',
+      '품사',
+      '뜻',
+      '영어예문',
+      '한글해석',
+      '뱃지이름',
+      '학교명',
+      '학교로고URL',
+    ];
+    const rows: string[][] = [header];
+    let isFirst = true;
+    for (const d of targetDecks) {
+      for (const w of d.words) {
+        rows.push([
+          d.name,
+          d.level,
+          w.unit,
+          w.word,
+          w.phonetic || '',
+          w.pos || '',
+          w.meaning,
+          w.exampleEn || '',
+          w.exampleKo || '',
+          d.badgeName,
+          isFirst ? settings.orgName : '',
+          isFirst && settings.orgLogo && !settings.orgLogo.startsWith('data:') ? settings.orgLogo : '',
+        ]);
+        isFirst = false;
+      }
+    }
+    downloadCsvFile(filename, rows);
+    showToast(`${filename} 파일이 다운로드되었습니다. 구글 시트에 그대로 가져올 수 있습니다.`, 'success');
+  };
+
+  const startEditWord = (w: VocabWord) => {
+    setEditingWordId(w.id);
+    setEditForm({
+      unit: w.unit,
+      word: w.word,
+      phonetic: w.phonetic || '',
+      pos: w.pos || '',
+      meaning: w.meaning,
+      exampleEn: w.exampleEn || '',
+      exampleKo: w.exampleKo || '',
+    });
+  };
 
   const shareableClassLink = (() => {
     const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
@@ -437,9 +554,24 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
 
       {/* Registered Decks */}
       <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-6 space-y-4">
-        <h2 className="text-lg font-extrabold text-slate-900">
-          현재 등록된 영어 단어장 ({decks.length}개)
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-extrabold text-slate-900">
+            현재 등록된 영어 단어장 ({decks.length}개 · 총{' '}
+            {decks.reduce((acc, d) => acc + d.words.length, 0).toLocaleString()}단어)
+          </h2>
+          <button
+            type="button"
+            onClick={() =>
+              exportDecksToCsv(
+                decks,
+                `VocabMaster_전체단어장_${new Date().toISOString().slice(0, 10)}.csv`
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
+          >
+            <Download className="w-3.5 h-3.5" /> 전체 단어장 CSV 내보내기 (시트 반영용)
+          </button>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {decks.map((deck) => {
             const st = LEVEL_STYLES[deck.level] || LEVEL_STYLES['기타'];
@@ -457,16 +589,23 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
                   </div>
                   <h3 className="text-base font-extrabold text-slate-900 mt-1.5">{deck.name}</h3>
                   <div className="text-xs text-slate-600 mt-1">
-                    단어 <strong>{deck.words.length}개</strong> · 뱃지: {deck.badgeName}
+                    단어 <strong>{deck.words.length.toLocaleString()}개</strong> · 뱃지: {deck.badgeName}
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-[#DCE1E7]/70">
                   <button
                     type="button"
-                    onClick={() => setInspectDeck(deck)}
+                    onClick={() => {
+                      setInspectDeckId(deck.id);
+                      setWordSearch('');
+                      setWordUnitFilter('all');
+                      setVisibleLimit(60);
+                      setEditingWordId(null);
+                      setShowAddForm(false);
+                    }}
                     className="inline-flex items-center gap-1 text-xs font-bold text-[#005596] hover:underline"
                   >
-                    <Eye className="w-3.5 h-3.5" /> 단어 목록 보기
+                    <Pencil className="w-3.5 h-3.5" /> 단어 목록 · 직접 편집
                   </button>
                   <button
                     type="button"
@@ -482,46 +621,334 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
         </div>
       </section>
 
-      {/* Inspect Words Modal */}
+      {/* Interactive Word Editor Modal */}
       {inspectDeck && (
         <div
-          onClick={() => setInspectDeck(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setInspectDeckId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-3 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden border border-[#DCE1E7]"
+            className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden border border-[#DCE1E7] flex flex-col max-h-[88vh]"
           >
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-slate-900">
-                {inspectDeck.name} ({inspectDeck.words.length}단어)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setInspectDeck(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#1B365D]">
+                  {inspectDeck.name} ({inspectDeck.words.length.toLocaleString()}단어)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  단어를 바로 추가·수정·삭제할 수 있습니다. 모든 학생 기기에도 반영하려면 [CSV 내보내기]로 구글 시트에 업데이트하세요.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportDecksToCsv(
+                      [inspectDeck],
+                      `${inspectDeck.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" /> CSV 내보내기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm((v) => !v)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-bold"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 새 단어 추가
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectDeckId(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-2.5">
-              {inspectDeck.words.map((w, i) => (
-                <div key={w.id} className="p-3 rounded-xl bg-slate-50 border border-[#DCE1E7]">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="text-xs font-bold text-slate-400">{i + 1}.</span>
-                    <span className="font-extrabold text-[#1B365D]">{w.word}</span>
-                    {w.pos && <span className="text-xs font-bold text-[#005596]">{w.pos}</span>}
-                    {w.phonetic && <span className="text-xs font-mono text-slate-400">{w.phonetic}</span>}
-                    <span className="text-xs text-slate-500">({w.unit})</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1">{w.meaning}</div>
-                  {w.exampleEn && (
-                    <div className="text-xs text-amber-900 mt-1">
-                      {w.exampleEn} {w.exampleKo ? `— ${w.exampleKo}` : ''}
+
+            {/* Search & Unit Filter Bar */}
+            <div className="px-5 py-3 border-b border-slate-100 flex flex-col sm:flex-row gap-2 bg-white">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={wordSearch}
+                  onChange={(e) => {
+                    setWordSearch(e.target.value);
+                    setVisibleLimit(60);
+                  }}
+                  placeholder="영단어 또는 뜻 검색..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#005596]"
+                />
+              </div>
+              <select
+                value={wordUnitFilter}
+                onChange={(e) => {
+                  setWordUnitFilter(e.target.value);
+                  setVisibleLimit(60);
+                }}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50"
+              >
+                <option value="all">전체 단원 ({inspectDeck.words.length})</option>
+                {inspectUnits.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Add Word Inline Form */}
+            {showAddForm && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!addForm.word.trim() || !addForm.meaning.trim()) {
+                    showToast('영단어와 뜻은 필수 입력입니다.', 'warning');
+                    return;
+                  }
+                  onAddWord(inspectDeck.id, addForm);
+                  setAddForm({ ...addForm, word: '', phonetic: '', meaning: '', exampleEn: '', exampleKo: '' });
+                  setShowAddForm(false);
+                }}
+                className="px-5 py-4 bg-sky-50/70 border-b border-sky-200 space-y-2.5"
+              >
+                <div className="text-xs font-extrabold text-[#1B365D]">+ 새 영단어 추가</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={addForm.word}
+                    onChange={(e) => setAddForm({ ...addForm, word: e.target.value })}
+                    placeholder="영단어* (예: accomplish)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={addForm.meaning}
+                    onChange={(e) => setAddForm({ ...addForm, meaning: e.target.value })}
+                    placeholder="한국어 뜻* (예: 성취하다)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={addForm.pos}
+                    onChange={(e) => setAddForm({ ...addForm, pos: e.target.value })}
+                    placeholder="품사 (예: v., n., adj.)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={addForm.unit}
+                    onChange={(e) => setAddForm({ ...addForm, unit: e.target.value })}
+                    placeholder="단원 (예: A 단원)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={addForm.phonetic}
+                    onChange={(e) => setAddForm({ ...addForm, phonetic: e.target.value })}
+                    placeholder="발음기호 또는 관련어 (선택)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={addForm.exampleEn}
+                    onChange={(e) => setAddForm({ ...addForm, exampleEn: e.target.value })}
+                    placeholder="영어 예문 (선택)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={addForm.exampleKo}
+                    onChange={(e) => setAddForm({ ...addForm, exampleKo: e.target.value })}
+                    placeholder="한글 해석 (선택)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(false)}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded-lg bg-[#1B365D] text-white text-xs font-bold"
+                  >
+                    단어 저장
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Words List */}
+            <div className="p-5 overflow-y-auto space-y-2.5 flex-1">
+              {filteredInspectWords.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  검색 조건에 맞는 단어가 없습니다.
+                </div>
+              ) : (
+                <>
+                  {filteredInspectWords.slice(0, visibleLimit).map((w, i) => {
+                    const isEditing = editingWordId === w.id;
+                    if (isEditing) {
+                      return (
+                        <div
+                          key={w.id}
+                          className="p-3.5 rounded-xl bg-amber-50/70 border-2 border-amber-300 space-y-2"
+                        >
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <input
+                              type="text"
+                              value={editForm.word}
+                              onChange={(e) => setEditForm({ ...editForm, word: e.target.value })}
+                              placeholder="영단어*"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                            />
+                            <input
+                              type="text"
+                              value={editForm.meaning}
+                              onChange={(e) => setEditForm({ ...editForm, meaning: e.target.value })}
+                              placeholder="뜻*"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={editForm.pos}
+                              onChange={(e) => setEditForm({ ...editForm, pos: e.target.value })}
+                              placeholder="품사"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={editForm.unit}
+                              onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })}
+                              placeholder="단원"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input
+                              type="text"
+                              value={editForm.phonetic}
+                              onChange={(e) => setEditForm({ ...editForm, phonetic: e.target.value })}
+                              placeholder="발음기호/관련어"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={editForm.exampleEn}
+                              onChange={(e) => setEditForm({ ...editForm, exampleEn: e.target.value })}
+                              placeholder="영어 예문"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={editForm.exampleKo}
+                              onChange={(e) => setEditForm({ ...editForm, exampleKo: e.target.value })}
+                              placeholder="한글 해석"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingWordId(null)}
+                              className="px-3 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600"
+                            >
+                              취소
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!editForm.word.trim() || !editForm.meaning.trim()) {
+                                  showToast('영단어와 뜻은 비워둘 수 없습니다.', 'warning');
+                                  return;
+                                }
+                                onUpdateWord(inspectDeck.id, w.id, editForm);
+                                setEditingWordId(null);
+                              }}
+                              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                            >
+                              <Check className="w-3.5 h-3.5" /> 수정 저장
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={w.id}
+                        className="p-3 rounded-xl bg-slate-50 border border-[#DCE1E7] flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="text-xs font-bold text-slate-400">{i + 1}.</span>
+                            <span className="font-extrabold text-[#1B365D]">{w.word}</span>
+                            {w.pos && <span className="text-xs font-bold text-[#005596]">{w.pos}</span>}
+                            {w.phonetic && (
+                              <span className="text-xs font-mono text-slate-500">{w.phonetic}</span>
+                            )}
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
+                              {w.unit}
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-slate-800 mt-1">{w.meaning}</div>
+                          {w.exampleEn && (
+                            <div className="text-xs text-amber-900 mt-1">
+                              {w.exampleEn} {w.exampleKo ? `— ${w.exampleKo}` : ''}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEditWord(w)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-sky-50 text-xs font-bold text-[#005596]"
+                          >
+                            <Pencil className="w-3 h-3" /> 수정
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`"${w.word}" 단어를 삭제하시겠습니까?`)) {
+                                onDeleteWord(inspectDeck.id, w.id);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-xs font-bold text-rose-600"
+                          >
+                            <Trash2 className="w-3 h-3" /> 삭제
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {filteredInspectWords.length > visibleLimit && (
+                    <div className="pt-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((n) => n + 80)}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                      >
+                        더 보기 ({visibleLimit} / {filteredInspectWords.length}개 표시 중)
+                      </button>
                     </div>
                   )}
-                </div>
-              ))}
+                </>
+              )}
             </div>
           </div>
         </div>

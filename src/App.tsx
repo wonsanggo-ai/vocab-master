@@ -133,6 +133,13 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isSyncingSheet, setIsSyncingSheet] = useState(false);
+  const [hasLocalWordEdits, setHasLocalWordEdits] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vocabmaster_local_word_edits_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     try {
@@ -316,6 +323,12 @@ export default function App() {
         const builtDecks = buildDecksFromRows(rows, '구글 시트 실시간 연동');
         if (builtDecks.length > 0) {
           setDecks(builtDecks);
+          setHasLocalWordEdits(false);
+          try {
+            localStorage.removeItem('vocabmaster_local_word_edits_v1');
+          } catch {
+            // ignore
+          }
           setActiveDeckId((prevId) =>
             builtDecks.some((d) => d.id === prevId) ? prevId : builtDecks[0].id
           );
@@ -429,7 +442,7 @@ export default function App() {
     }
 
     const wordsUrlToSync = paramSheet || settings.liveWordsSheetUrl;
-    if (wordsUrlToSync) {
+    if (wordsUrlToSync && (!hasLocalWordEdits || Boolean(paramSheet))) {
       void syncWordsFromSheetUrl(wordsUrlToSync, true).then((ok) => {
         if (!ok) {
           fetch('./curriculum-vocab.csv')
@@ -552,7 +565,116 @@ export default function App() {
     if (!target) return;
     if (!window.confirm(`"${target.name}" 단어장을 삭제하시겠습니까?`)) return;
     setDecks((prev) => prev.filter((d) => d.id !== deckId));
+    setHasLocalWordEdits(true);
+    try {
+      localStorage.setItem('vocabmaster_local_word_edits_v1', 'true');
+    } catch {
+      // ignore
+    }
     showToast(`${target.name} 단어장이 삭제되었습니다.`, 'info');
+  };
+
+  const handleAddWord = (
+    deckId: string,
+    wordData: {
+      unit: string;
+      word: string;
+      phonetic: string;
+      pos: string;
+      meaning: string;
+      exampleEn: string;
+      exampleKo: string;
+    }
+  ) => {
+    setDecks((prev) =>
+      prev.map((d) =>
+        d.id !== deckId
+          ? d
+          : {
+              ...d,
+              words: [
+                {
+                  id: makeWordId('w'),
+                  unit: wordData.unit.trim() || '핵심 단원',
+                  word: wordData.word.trim(),
+                  phonetic: wordData.phonetic.trim(),
+                  pos: wordData.pos.trim(),
+                  meaning: wordData.meaning.trim(),
+                  exampleEn: wordData.exampleEn.trim(),
+                  exampleKo: wordData.exampleKo.trim(),
+                },
+                ...d.words,
+              ],
+            }
+      )
+    );
+    setHasLocalWordEdits(true);
+    try {
+      localStorage.setItem('vocabmaster_local_word_edits_v1', 'true');
+    } catch {
+      // ignore
+    }
+    showToast(`"${wordData.word.trim()}" 단어가 추가되었습니다.`, 'success');
+  };
+
+  const handleUpdateWord = (
+    deckId: string,
+    wordId: string,
+    wordData: {
+      unit: string;
+      word: string;
+      phonetic: string;
+      pos: string;
+      meaning: string;
+      exampleEn: string;
+      exampleKo: string;
+    }
+  ) => {
+    setDecks((prev) =>
+      prev.map((d) =>
+        d.id !== deckId
+          ? d
+          : {
+              ...d,
+              words: d.words.map((w) =>
+                w.id !== wordId
+                  ? w
+                  : {
+                      ...w,
+                      unit: wordData.unit.trim() || w.unit,
+                      word: wordData.word.trim(),
+                      phonetic: wordData.phonetic.trim(),
+                      pos: wordData.pos.trim(),
+                      meaning: wordData.meaning.trim(),
+                      exampleEn: wordData.exampleEn.trim(),
+                      exampleKo: wordData.exampleKo.trim(),
+                    }
+              ),
+            }
+      )
+    );
+    setHasLocalWordEdits(true);
+    try {
+      localStorage.setItem('vocabmaster_local_word_edits_v1', 'true');
+    } catch {
+      // ignore
+    }
+    showToast(`"${wordData.word.trim()}" 단어가 수정되었습니다.`, 'success');
+  };
+
+  const handleDeleteWord = (deckId: string, wordId: string) => {
+    setDecks((prev) =>
+      prev.map((d) =>
+        d.id !== deckId ? d : { ...d, words: d.words.filter((w) => w.id !== wordId) }
+      )
+    );
+    setHasLocalWordEdits(true);
+    try {
+      localStorage.setItem('vocabmaster_local_word_edits_v1', 'true');
+    } catch {
+      // ignore
+    }
+    showToast('단어가 삭제되었습니다.', 'info');
   };
 
   const handleImportStudents = (rows: ParsedStudentRow[]) => {
@@ -950,6 +1072,9 @@ export default function App() {
                         await syncWordsFromSheetUrl(settings.liveWordsSheetUrl, false);
                       }
                     }}
+                    onAddWord={handleAddWord}
+                    onUpdateWord={handleUpdateWord}
+                    onDeleteWord={handleDeleteWord}
                     onDeleteDeck={handleDeleteDeck}
                     showToast={showToast}
                   />
