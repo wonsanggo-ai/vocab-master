@@ -15,11 +15,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   passThreshold: 80,
   adminId: 'teacher',
   adminPw: '1234',
+  superAdminId: 'admin',
+  superAdminPw: 'admin1234',
   ttsAccent: 'en-US',
   ttsRate: 0.95,
   liveWordsSheetUrl:
     'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv',
-  liveStudentsSheetUrl: '',
+  liveStudentsSheetUrl:
+    'https://docs.google.com/spreadsheets/d/1Vj7WtI3h9XxdctmTrxjjRAAY6OQpcO1WbpmGkPxrjIc/gviz/tq?tqx=out:csv',
 };
 
 export const DEFAULT_DECKS: VocabDeck[] = [

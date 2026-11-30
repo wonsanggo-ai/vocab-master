@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Download, KeyRound, Trash2 } from 'lucide-react';
-import type { ParsedStudentRow, Student } from '../types';
+import { Copy, Download, KeyRound, RefreshCw, Share2, Trash2, UserPlus } from 'lucide-react';
+import type { AppSettings, ParsedStudentRow, Student } from '../types';
 import {
   downloadCsvFile,
   getStudentAvgTimeAttack,
@@ -10,7 +10,11 @@ import {
 
 interface AdminStudentsViewProps {
   students: Student[];
+  settings: AppSettings;
+  isSyncingSheet: boolean;
   onImportStudents: (rows: ParsedStudentRow[]) => void;
+  onSaveLiveStudentsSheetUrl: (url: string) => Promise<void>;
+  onSyncLiveStudentsNow: () => Promise<void>;
   onBulkSetPassword: (studentIds: string[], mode: 'same-as-id' | 'custom', customPw: string) => void;
   onDeleteStudent: (studentId: string) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -18,11 +22,16 @@ interface AdminStudentsViewProps {
 
 export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
   students,
+  settings,
+  isSyncingSheet,
   onImportStudents,
+  onSaveLiveStudentsSheetUrl,
+  onSyncLiveStudentsNow,
   onBulkSetPassword,
   onDeleteStudent,
   showToast,
 }) => {
+  const [liveStudentUrl, setLiveStudentUrl] = useState(settings.liveStudentsSheetUrl || '');
   const [sheetUrl, setSheetUrl] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [previewRows, setPreviewRows] = useState<ParsedStudentRow[]>([]);
@@ -31,6 +40,58 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
   const [bulkTarget, setBulkTarget] = useState<'unset' | 'all'>('unset');
   const [bulkMode, setBulkMode] = useState<'same-as-id' | 'custom'>('same-as-id');
   const [bulkCustomPw, setBulkCustomPw] = useState('');
+
+  // Single quick add
+  const [newId, setNewId] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newGroup, setNewGroup] = useState('1학년');
+  const [newClass, setNewClass] = useState('1반');
+  const [newPw, setNewPw] = useState('');
+
+  const shareableClassLink = (() => {
+    const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || '');
+    const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || liveStudentUrl);
+    if (!normWords && !normStudents) return '';
+    const params = new URLSearchParams();
+    if (normWords) params.set('sheet', normWords);
+    if (normStudents) params.set('students', normStudents);
+    if (settings.orgName) params.set('org', settings.orgName);
+    return `${base}?${params.toString()}`;
+  })();
+
+  const handleCopyShareLink = async () => {
+    if (!shareableClassLink) {
+      showToast('먼저 구글 시트 URL을 연결해 주세요.', 'warning');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareableClassLink);
+      showToast('단어장+학생명렬 통합 배포 링크가 복사되었습니다!', 'success');
+    } catch {
+      showToast('클립보드 복사에 실패했습니다.', 'error');
+    }
+  };
+
+  const handleQuickAddStudent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newId.trim() || !newName.trim()) {
+      showToast('학생 아이디(학번)와 이름을 입력해 주세요.', 'warning');
+      return;
+    }
+    onImportStudents([
+      {
+        id: newId.trim(),
+        name: newName.trim(),
+        group: newGroup.trim() || '1학년',
+        classNum: newClass.trim() || '1반',
+        password: newPw.trim(),
+      },
+    ]);
+    setNewId('');
+    setNewName('');
+    setNewPw('');
+  };
 
   const groups = useMemo(() => ['all', ...Array.from(new Set(students.map((s) => s.group))).sort()], [students]);
 
@@ -85,6 +146,125 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {/* Live Student Roster Google Sheet Auto-Sync */}
+      <section className="bg-gradient-to-r from-[#0F2C59] via-[#1B365D] to-[#005596] rounded-2xl p-6 text-white shadow-md space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-extrabold tracking-[0.16em] uppercase text-sky-200 mb-1">
+              LIVE STUDENT ROSTER SYNC
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold">
+              구글 시트 학생 명렬 실시간 자동 연동
+            </h2>
+            <p className="text-sky-100 text-xs sm:text-sm mt-1">
+              학생 명렬 구글 시트(<code>학생아이디, 이름, 학년, 반, 비밀번호</code>)를 연결해 두면,
+              시트에 학생을 추가·수정할 때마다 앱에 <strong>자동으로 최신 명렬이 반영</strong>됩니다.
+            </p>
+          </div>
+          {settings.liveStudentsSheetUrl && (
+            <button
+              type="button"
+              disabled={isSyncingSheet}
+              onClick={() => onSyncLiveStudentsNow()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncingSheet ? 'animate-spin' : ''}`} />
+              {isSyncingSheet ? '동기화 중...' : '지금 명렬 최신화'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="url"
+            value={liveStudentUrl}
+            onChange={(e) => setLiveStudentUrl(e.target.value)}
+            placeholder="학생 명렬 구글 시트 링크 붙여넣기 (링크가 있는 모든 사용자 보기)..."
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
+          />
+          <button
+            type="button"
+            disabled={isSyncingSheet}
+            onClick={() => onSaveLiveStudentsSheetUrl(liveStudentUrl)}
+            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
+          >
+            명렬 시트 연동 저장 &amp; 불러오기
+          </button>
+        </div>
+
+        {shareableClassLink && (
+          <div className="p-3.5 rounded-xl bg-white/10 border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1">
+                <Share2 className="w-3.5 h-3.5" /> 단어장 + 학생 명렬 통합 배포 링크 (학생/학교 배포용)
+              </div>
+              <div className="text-xs font-mono text-white/90 truncate mt-0.5">
+                {shareableClassLink}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#1B365D] hover:bg-sky-50 text-xs font-extrabold shrink-0"
+            >
+              <Copy className="w-3.5 h-3.5" /> 통합 링크 복사
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Quick Add Single Student */}
+      <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 space-y-3">
+        <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-1.5">
+          <UserPlus className="w-4 h-4 text-[#005596]" /> 학생 1명 간편 추가
+        </h2>
+        <form onSubmit={handleQuickAddStudent} className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+          <input
+            type="text"
+            required
+            value={newId}
+            onChange={(e) => setNewId(e.target.value)}
+            placeholder="학번/아이디* (예: 10105)"
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+          />
+          <input
+            type="text"
+            required
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="이름* (예: 홍길동)"
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+          />
+          <input
+            type="text"
+            value={newGroup}
+            onChange={(e) => setNewGroup(e.target.value)}
+            placeholder="학년 (예: 1학년)"
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+          />
+          <input
+            type="text"
+            value={newClass}
+            onChange={(e) => setNewClass(e.target.value)}
+            placeholder="반 (예: 1반)"
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+          />
+          <input
+            type="text"
+            value={newPw}
+            onChange={(e) => setNewPw(e.target.value)}
+            placeholder="비밀번호 (선택)"
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+          />
+          <button
+            type="submit"
+            className="py-2 px-3 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-extrabold"
+          >
+            학생 추가
+          </button>
+        </form>
+      </section>
+
       <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>

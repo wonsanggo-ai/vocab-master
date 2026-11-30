@@ -6,7 +6,7 @@ interface LoginViewProps {
   settings: AppSettings;
   students: Student[];
   onStudentLogin: (studentId: string, remember: boolean) => void;
-  onAdminLogin: () => void;
+  onAdminLogin: (level: 'teacher' | 'superadmin') => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -41,10 +41,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleAdminSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (adminId.trim() === settings.adminId && adminPw.trim() === settings.adminPw) {
-      onAdminLogin();
+    const id = adminId.trim();
+    const pw = adminPw.trim();
+    if (id === settings.superAdminId && pw === settings.superAdminPw) {
+      onAdminLogin('superadmin');
+    } else if (id === settings.adminId && pw === settings.adminPw) {
+      onAdminLogin('teacher');
     } else {
-      showToast('교사 아이디 또는 비밀번호가 올바르지 않습니다.', 'error');
+      showToast('교사 또는 관리자 아이디/비밀번호가 올바르지 않습니다.', 'error');
     }
   };
 
@@ -232,7 +236,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <form onSubmit={handleAdminSubmit} className="space-y-4">
               <div>
                 <label htmlFor="admin-id" className="block text-xs font-bold text-slate-700 mb-1.5">
-                  교사 아이디
+                  교사 · 관리자 아이디
                 </label>
                 <input
                   id="admin-id"
@@ -240,13 +244,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   required
                   value={adminId}
                   onChange={(e) => setAdminId(e.target.value)}
-                  placeholder="교사 아이디 입력 (기본: teacher)"
+                  placeholder="관리자(admin) 또는 교사(teacher)"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#005596]"
                 />
               </div>
               <div>
                 <label htmlFor="admin-pw" className="block text-xs font-bold text-slate-700 mb-1.5">
-                  교사 비밀번호
+                  비밀번호
                 </label>
                 <input
                   id="admin-pw"
@@ -254,7 +258,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   required
                   value={adminPw}
                   onChange={(e) => setAdminPw(e.target.value)}
-                  placeholder="비밀번호 입력 (기본: 1234)"
+                  placeholder="비밀번호 입력"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#005596]"
                 />
               </div>
@@ -262,20 +266,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="submit"
                 className="w-full py-3.5 rounded-xl bg-[#1B365D] hover:bg-[#0F2C59] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2"
               >
-                <ShieldCheck className="w-4 h-4" /> 교사 대시보드 입장
+                <ShieldCheck className="w-4 h-4" /> 교사 · 관리자 대시보드 입장
               </button>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed space-y-1.5">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed space-y-2">
                 <div>
-                  기본 교사 계정: <strong className="text-[#1B365D]">{settings.adminId}</strong> /{' '}
+                  • <strong>관리자 계정</strong>: <strong className="text-[#1B365D]">{settings.superAdminId}</strong> /{' '}
+                  <strong className="text-[#1B365D]">{settings.superAdminPw}</strong>
+                  <br />• <strong>교사 계정</strong>: <strong className="text-[#1B365D]">{settings.adminId}</strong> /{' '}
                   <strong className="text-[#1B365D]">{settings.adminPw}</strong>
                 </div>
-                <button
-                  type="button"
-                  onClick={onAdminLogin}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-[#005596]"
-                >
-                  교사 모드 바로 체험 →
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onAdminLogin('superadmin')}
+                    className="px-2.5 py-1 rounded-lg bg-[#1B365D] text-white hover:bg-[#005596] text-[11px] font-bold"
+                  >
+                    관리자 바로 체험 →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAdminLogin('teacher')}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-[#005596]"
+                  >
+                    교사 바로 체험 →
+                  </button>
+                </div>
               </div>
             </form>
           )}

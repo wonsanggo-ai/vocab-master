@@ -24,6 +24,8 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   const [passThreshold, setPassThreshold] = useState(settings.passThreshold);
   const [adminId, setAdminId] = useState(settings.adminId);
   const [adminPw, setAdminPw] = useState(settings.adminPw);
+  const [superAdminId, setSuperAdminId] = useState(settings.superAdminId || 'admin');
+  const [superAdminPw, setSuperAdminPw] = useState(settings.superAdminPw || 'admin1234');
   const [ttsAccent, setTtsAccent] = useState<'en-US' | 'en-GB'>(settings.ttsAccent);
   const [ttsRate, setTtsRate] = useState(settings.ttsRate);
 
@@ -76,6 +78,8 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
       passThreshold: Math.min(100, Math.max(50, Number(passThreshold) || 80)),
       adminId: adminId.trim() || 'teacher',
       adminPw: adminPw.trim() || '1234',
+      superAdminId: superAdminId.trim() || 'admin',
+      superAdminPw: superAdminPw.trim() || 'admin1234',
       ttsAccent,
       ttsRate: Math.min(1.4, Math.max(0.6, Number(ttsRate) || 0.95)),
     });
@@ -201,7 +205,25 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">교사 아이디</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">관리자 아이디 (Admin)</label>
+            <input
+              type="text"
+              value={superAdminId}
+              onChange={(e) => setSuperAdminId(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">관리자 비밀번호 (Admin)</label>
+            <input
+              type="text"
+              value={superAdminPw}
+              onChange={(e) => setSuperAdminPw(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">교사 아이디 (Teacher)</label>
             <input
               type="text"
               value={adminId}
@@ -210,7 +232,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">교사 비밀번호</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">교사 비밀번호 (Teacher)</label>
             <input
               type="text"
               value={adminPw}

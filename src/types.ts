@@ -59,8 +59,10 @@ export interface AppSettings {
   orgName: string;
   orgLogo: string; // Data URL (uploaded image) or external image URL
   passThreshold: number;
-  adminId: string;
-  adminPw: string;
+  adminId: string; // 교사 계정 아이디
+  adminPw: string; // 교사 계정 비밀번호
+  superAdminId: string; // 관리자 계정 아이디
+  superAdminPw: string; // 관리자 계정 비밀번호
   ttsAccent: 'en-US' | 'en-GB';
   ttsRate: number;
   liveWordsSheetUrl: string;
@@ -69,7 +71,7 @@ export interface AppSettings {
 
 export type Session =
   | { role: 'student'; studentId: string }
-  | { role: 'admin' }
+  | { role: 'admin'; adminLevel: 'teacher' | 'superadmin' }
   | null;
 
 export type StudentTab = 'decks' | 'study' | 'quiz' | 'ranking';

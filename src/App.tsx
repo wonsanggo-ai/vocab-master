@@ -40,6 +40,7 @@ import {
   extractSchoolMetaFromRows,
   makeWordId,
   normalizeGoogleSheetCsvUrl,
+  parseStudentRowsFromText,
   parseWordRowsFromText,
 } from './utils/helpers';
 
@@ -96,6 +97,8 @@ function loadPersistedData(): {
               ...parsed.settings,
               liveWordsSheetUrl:
                 parsed.settings.liveWordsSheetUrl || DEFAULT_SETTINGS.liveWordsSheetUrl,
+              liveStudentsSheetUrl:
+                parsed.settings.liveStudentsSheetUrl || DEFAULT_SETTINGS.liveStudentsSheetUrl,
             }
           : DEFAULT_SETTINGS,
       };
@@ -173,8 +176,8 @@ export default function App() {
     if (stu) showToast(`${stu.group} ${stu.name} 학생, 환영합니다!`, 'success');
   };
 
-  const handleAdminLogin = () => {
-    const next: Session = { role: 'admin' };
+  const handleAdminLogin = (level: 'teacher' | 'superadmin') => {
+    const next: Session = { role: 'admin', adminLevel: level };
     setSession(next);
     setAdminTab('dashboard');
     try {
@@ -183,7 +186,10 @@ export default function App() {
     } catch {
       // ignore
     }
-    showToast('교사 모드로 로그인했습니다.', 'success');
+    showToast(
+      level === 'superadmin' ? '관리자 모드로 로그인했습니다.' : '교사 모드로 로그인했습니다.',
+      'success'
+    );
   };
 
   const handleLogout = () => {
@@ -346,23 +352,85 @@ export default function App() {
     [showToast]
   );
 
-  // Auto-sync on boot from ?sheet=... URL param or saved liveWordsSheetUrl
+  const syncStudentsFromSheetUrl = useCallback(
+    async (rawUrl: string, silent = false): Promise<boolean> => {
+      const csvUrl = normalizeGoogleSheetCsvUrl(rawUrl);
+      if (!csvUrl) return false;
+      setIsSyncingSheet(true);
+      try {
+        const sep = csvUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${csvUrl}${sep}_t=${Date.now()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        const rows = parseStudentRowsFromText(text);
+        if (rows.length === 0) {
+          if (!silent)
+            showToast('시트에서 유효한 학생 명렬을 찾지 못했습니다. 열 구성을 확인해 주세요.', 'warning');
+          return false;
+        }
+        setStudents((prev) => {
+          const prevMap = new Map(prev.map((s) => [s.id.toLowerCase(), s]));
+          return rows.map((r) => {
+            const existing = prevMap.get(r.id.toLowerCase());
+            if (existing) {
+              return {
+                ...existing,
+                id: r.id,
+                name: r.name,
+                group: r.group,
+                classNum: r.classNum,
+                password: r.password || existing.password,
+              };
+            }
+            return {
+              id: r.id,
+              name: r.name,
+              group: r.group,
+              classNum: r.classNum,
+              password: r.password,
+              memorized: [],
+              wrongWordIds: [],
+              badges: [],
+              quizHistory: [],
+            };
+          });
+        });
+        if (!silent) showToast(`구글 시트에서 학생 명렬 ${rows.length}명을 반영했습니다.`, 'success');
+        return true;
+      } catch {
+        if (!silent) {
+          showToast(
+            '학생 명렬 시트 동기화에 실패했습니다. 시트가 "링크가 있는 모든 사용자 보기"로 공개되어 있는지 확인해 주세요.',
+            'error'
+          );
+        }
+        return false;
+      } finally {
+        setIsSyncingSheet(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Auto-sync on boot from ?sheet=... / ?students=... URL params or saved live URLs
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const paramSheet = params.get('sheet')?.trim() || '';
+    const paramStudents = params.get('students')?.trim() || '';
     const paramOrg = params.get('org')?.trim() || '';
 
-    if (paramSheet || paramOrg) {
+    if (paramSheet || paramStudents || paramOrg) {
       setSettings((prev) => ({
         ...prev,
         liveWordsSheetUrl: paramSheet || prev.liveWordsSheetUrl,
+        liveStudentsSheetUrl: paramStudents || prev.liveStudentsSheetUrl,
         orgName: paramOrg || prev.orgName,
       }));
     }
 
-    const urlToSync = paramSheet || settings.liveWordsSheetUrl;
-    if (urlToSync) {
-      void syncWordsFromSheetUrl(urlToSync, true).then((ok) => {
+    const wordsUrlToSync = paramSheet || settings.liveWordsSheetUrl;
+    if (wordsUrlToSync) {
+      void syncWordsFromSheetUrl(wordsUrlToSync, true).then((ok) => {
         if (!ok) {
           fetch('./curriculum-vocab.csv')
             .then((r) => (r.ok ? r.text() : ''))
@@ -390,6 +458,11 @@ export default function App() {
         })
         .catch(() => {});
     }
+
+    const studentsUrlToSync = paramStudents || settings.liveStudentsSheetUrl;
+    if (studentsUrlToSync) {
+      void syncStudentsFromSheetUrl(studentsUrlToSync, true);
+    }
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -398,13 +471,27 @@ export default function App() {
     const trimmed = rawUrl.trim();
     if (!trimmed) {
       setSettings((prev) => ({ ...prev, liveWordsSheetUrl: '' }));
-      showToast('실시간 구글 시트 연동이 해제되었습니다.', 'info');
+      showToast('실시간 단어장 구글 시트 연동이 해제되었습니다.', 'info');
       return;
     }
     const normalized = normalizeGoogleSheetCsvUrl(trimmed);
     const ok = await syncWordsFromSheetUrl(normalized, false);
     if (ok) {
       setSettings((prev) => ({ ...prev, liveWordsSheetUrl: normalized }));
+    }
+  };
+
+  const handleSaveLiveStudentsSheetUrl = async (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      setSettings((prev) => ({ ...prev, liveStudentsSheetUrl: '' }));
+      showToast('실시간 학생 명렬 구글 시트 연동이 해제되었습니다.', 'info');
+      return;
+    }
+    const normalized = normalizeGoogleSheetCsvUrl(trimmed);
+    const ok = await syncStudentsFromSheetUrl(normalized, false);
+    if (ok) {
+      setSettings((prev) => ({ ...prev, liveStudentsSheetUrl: normalized }));
     }
   };
 
@@ -659,12 +746,19 @@ export default function App() {
 
               {/* Right Controls */}
               <div className="flex items-center gap-2">
-                {settings.liveWordsSheetUrl && (
+                {(settings.liveWordsSheetUrl || settings.liveStudentsSheetUrl) && (
                   <button
                     type="button"
                     disabled={isSyncingSheet}
-                    onClick={() => void syncWordsFromSheetUrl(settings.liveWordsSheetUrl, false)}
-                    title="연결된 구글 시트에서 최신 영단어 불러오기"
+                    onClick={async () => {
+                      if (settings.liveWordsSheetUrl) {
+                        await syncWordsFromSheetUrl(settings.liveWordsSheetUrl, false);
+                      }
+                      if (settings.liveStudentsSheetUrl) {
+                        await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
+                      }
+                    }}
+                    title="연결된 구글 시트에서 최신 영단어·학생명렬 불러오기"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#005596] disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
@@ -674,7 +768,11 @@ export default function App() {
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-xs font-bold text-slate-700">
                   <span
                     className={`w-2 h-2 rounded-full ${
-                      session.role === 'student' ? 'bg-emerald-500' : 'bg-indigo-500'
+                      session.role === 'student'
+                        ? 'bg-emerald-500'
+                        : session.adminLevel === 'superadmin'
+                        ? 'bg-amber-500'
+                        : 'bg-indigo-500'
                     }`}
                   />
                   {session.role === 'student' && currentStudent ? (
@@ -687,7 +785,11 @@ export default function App() {
                       </span>
                     </>
                   ) : (
-                    <span>교사 모드</span>
+                    <span>
+                      {session.role === 'admin' && session.adminLevel === 'superadmin'
+                        ? '관리자 모드'
+                        : '교사 모드'}
+                    </span>
                   )}
                 </div>
                 <button
@@ -855,7 +957,15 @@ export default function App() {
                 {adminTab === 'students' && (
                   <AdminStudentsView
                     students={students}
+                    settings={settings}
+                    isSyncingSheet={isSyncingSheet}
                     onImportStudents={handleImportStudents}
+                    onSaveLiveStudentsSheetUrl={handleSaveLiveStudentsSheetUrl}
+                    onSyncLiveStudentsNow={async () => {
+                      if (settings.liveStudentsSheetUrl) {
+                        await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
+                      }
+                    }}
                     onBulkSetPassword={handleBulkSetPassword}
                     onDeleteStudent={handleDeleteStudent}
                     showToast={showToast}

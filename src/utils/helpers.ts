@@ -300,18 +300,42 @@ export function parseStudentRowsFromText(text: string): ParsedStudentRow[] {
   const rows = parseDelimitedText(text);
   if (rows.length < 2) return [];
   const header = rows[0].map((h) => h.replace(/\s+/g, '').toLowerCase());
-  const hasHeader =
-    header.some((h) => h.includes('아이디') || h.includes('학번') || h.includes('이름') || h.includes('id'));
+  const hasHeader = header.some(
+    (h) =>
+      h.includes('아이디') ||
+      h.includes('학번') ||
+      h.includes('이름') ||
+      h.includes('성명') ||
+      h === 'id' ||
+      h === 'name'
+  );
   const dataRows = hasHeader ? rows.slice(1) : rows;
+
+  const idIdx = hasHeader
+    ? header.findIndex((h) => h.includes('아이디') || h.includes('학번') || h === 'id')
+    : 0;
+  const nameIdx = hasHeader
+    ? header.findIndex((h) => h.includes('이름') || h.includes('성명') || h === 'name')
+    : 1;
+  const groupIdx = hasHeader
+    ? header.findIndex((h) => h.includes('학년') || h.includes('그룹') || h === 'grade' || h === 'group')
+    : 2;
+  const classIdx = hasHeader
+    ? header.findIndex((h) => h === '반' || h.includes('학반') || h.includes('분반') || h === 'class')
+    : 3;
+  const pwIdx = hasHeader
+    ? header.findIndex((h) => h.includes('비밀번호') || h.includes('비번') || h.includes('password') || h === 'pw')
+    : 4;
 
   const parsed: ParsedStudentRow[] = [];
   for (const r of dataRows) {
-    // Expected columns: 학생아이디, 이름, 그룹(학년), 반, 비밀번호
-    const id = (r[0] || '').trim();
-    const name = (r[1] || '').trim();
-    const group = (r[2] || '1학년').trim() || '1학년';
-    const classNum = (r[3] || '1반').trim() || '1반';
-    const password = (r[4] || '').trim();
+    const id = (r[idIdx >= 0 ? idIdx : 0] || '').trim();
+    const name = (r[nameIdx >= 0 ? nameIdx : 1] || '').trim();
+    const rawGroup = (r[groupIdx >= 0 ? groupIdx : 2] || '1학년').trim() || '1학년';
+    const rawClass = (r[classIdx >= 0 ? classIdx : 3] || '1반').trim() || '1반';
+    const group = /^\d+$/.test(rawGroup) ? `${rawGroup}학년` : rawGroup;
+    const classNum = /^\d+$/.test(rawClass) ? `${rawClass}반` : rawClass;
+    const password = (r[pwIdx >= 0 ? pwIdx : 4] || '').trim();
     if (!id || !name) continue;
     parsed.push({ id, name, group, classNum, password });
   }

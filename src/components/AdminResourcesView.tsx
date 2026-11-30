@@ -55,10 +55,12 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
 
   const shareableClassLink = (() => {
     const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-    const norm = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || liveUrlInput);
-    if (!norm) return '';
+    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || liveUrlInput);
+    const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || '');
+    if (!normWords && !normStudents) return '';
     const params = new URLSearchParams();
-    params.set('sheet', norm);
+    if (normWords) params.set('sheet', normWords);
+    if (normStudents) params.set('students', normStudents);
     if (settings.orgName) params.set('org', settings.orgName);
     return `${base}?${params.toString()}`;
   })();
