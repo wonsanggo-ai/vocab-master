@@ -57,6 +57,7 @@ import {
   testGeminiConnection,
   type GeminiModelOption,
 } from '../utils/geminiApi';
+import { buildOfficialEvalPlanHwpxBlob } from '../utils/hwpxExporter';
 
 const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
 
@@ -128,6 +129,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   const [apiPanelOpen, setApiPanelOpen] = useState(false);
   const [isTestingApi, setIsTestingApi] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isExportingHwpx, setIsExportingHwpx] = useState(false);
 
   // Auxiliary panels
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
@@ -439,6 +441,29 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
       showToast('평가 설계서(마크다운)가 클립보드에 복사되었습니다.', 'success');
     } catch {
       showToast('클립보드 복사에 실패했습니다.', 'error');
+    }
+  };
+
+  const handleDownloadHwpx = async () => {
+    setIsExportingHwpx(true);
+    try {
+      const blob = await buildOfficialEvalPlanHwpxBlob(plan);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeTitle = (plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
+      const safeSem = (plan.academicYearSemester || '2026학년도_1학기').replace(/\s+/g, '_');
+      a.download = `[${subject.name}]_${safeSem}_평가운영계획_${safeTitle}.hwpx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('공식 서식 HWPX(.hwpx) 파일을 다운로드했습니다. 한글에서 바로 열어 편집할 수 있습니다.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'HWPX 파일 생성 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setIsExportingHwpx(false);
     }
   };
 
@@ -1182,11 +1207,24 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={isExportingHwpx}
+              onClick={handleDownloadHwpx}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold disabled:opacity-60"
+            >
+              {isExportingHwpx ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              HWPX 다운로드
+            </button>
+            <button
+              type="button"
               onClick={handleDownloadHtml}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#005596] text-[#005596] bg-sky-50 hover:bg-sky-100 text-xs font-bold"
             >
               <Download className="w-3.5 h-3.5" />
-              평가 서식 다운로드
+              HTML 서식
             </button>
             <button
               type="button"
