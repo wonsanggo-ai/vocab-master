@@ -61,6 +61,7 @@ interface StudentQuizViewProps {
   }) => void;
   onGoToStudy: (deckId: string, wrongOnlyIds?: string[]) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 const QUIZ_TYPE_META: {
@@ -104,9 +105,23 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
   onSubmitQuizResult,
   onGoToStudy,
   showToast,
+  onRegisterBackHandler,
 }) => {
   const deck = decks.find((d) => d.id === activeDeckId) || decks[0];
   const [phase, setPhase] = useState<'setup' | 'active' | 'result'>('setup');
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (phase === 'active' || phase === 'result') {
+        stopSpeech();
+        setPhase('setup');
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler, phase]);
   const [unitFilter, setUnitFilter] = useState<string>('all');
   const [quizType, setQuizType] = useState<QuizType>('mc');
   const [quizCount, setQuizCount] = useState<string>('10');

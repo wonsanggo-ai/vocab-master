@@ -29,6 +29,7 @@ interface StudentStudyViewProps {
   onExitWrongReview: () => void;
   onToggleMemorized: (wordId: string) => void;
   onGoToQuiz: (deckId: string) => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
@@ -41,6 +42,7 @@ export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
   onExitWrongReview,
   onToggleMemorized,
   onGoToQuiz,
+  onRegisterBackHandler,
 }) => {
   const deck = decks.find((d) => d.id === activeDeckId) || decks[0];
   const [unitFilter, setUnitFilter] = useState<string>('all');
@@ -164,6 +166,20 @@ export const StudentStudyView: React.FC<StudentStudyViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [studyMode, autoPlay, filteredWords.length]);
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (autoPlay) {
+        setAutoPlay(false);
+        setAutoPaused(false);
+        stopSpeech();
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler, autoPlay]);
 
   useEffect(() => {
     return () => stopSpeech();

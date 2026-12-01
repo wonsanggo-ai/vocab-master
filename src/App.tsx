@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -46,6 +46,10 @@ import {
 
 const STORAGE_KEY = 'vocabmaster_app_state_v2';
 const SESSION_KEY = 'vocabmaster_session_v1';
+
+type NavHistoryEntry =
+  | { role: 'student'; tab: StudentTab; deckId: string; wrongReviewIds: string[] }
+  | { role: 'admin'; tab: AdminTab };
 
 function buildDecksFromRows(rows: ParsedWordRow[], sourceLabel: string): VocabDeck[] {
   const result: VocabDeck[] = [];
@@ -163,6 +167,144 @@ export default function App() {
     []
   );
 
+  const navStackRef = useRef<NavHistoryEntry[]>([]);
+  const childBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const lastBackToastAtRef = useRef<number>(0);
+  const latestNavStateRef = useRef({
+    session,
+    studentTab,
+    adminTab,
+    activeDeckId,
+    wrongReviewIds,
+    mobileMenuOpen,
+  });
+  latestNavStateRef.current = {
+    session,
+    studentTab,
+    adminTab,
+    activeDeckId,
+    wrongReviewIds,
+    mobileMenuOpen,
+  };
+
+  const registerBackHandler = useCallback((handler: (() => boolean) | null) => {
+    childBackHandlerRef.current = handler;
+  }, []);
+
+  const navigateStudentTab = useCallback(
+    (nextTab: StudentTab, opts?: { deckId?: string; wrongIds?: string[] }) => {
+      const nextDeckId = opts?.deckId ?? activeDeckId;
+      const nextWrongIds = opts?.wrongIds ?? wrongReviewIds;
+      const changed =
+        nextTab !== studentTab ||
+        nextDeckId !== activeDeckId ||
+        nextWrongIds.join(',') !== wrongReviewIds.join(',');
+
+      if (changed) {
+        navStackRef.current.push({
+          role: 'student',
+          tab: studentTab,
+          deckId: activeDeckId,
+          wrongReviewIds: wrongReviewIds.slice(),
+        });
+        if (navStackRef.current.length > 50) {
+          navStackRef.current.shift();
+        }
+      }
+
+      if (opts?.deckId !== undefined) setActiveDeckId(opts.deckId);
+      if (opts?.wrongIds !== undefined) setWrongReviewIds(opts.wrongIds);
+      setStudentTab(nextTab);
+    },
+    [studentTab, activeDeckId, wrongReviewIds]
+  );
+
+  const navigateAdminTab = useCallback(
+    (nextTab: AdminTab) => {
+      if (nextTab !== adminTab) {
+        navStackRef.current.push({ role: 'admin', tab: adminTab });
+        if (navStackRef.current.length > 50) {
+          navStackRef.current.shift();
+        }
+      }
+      setAdminTab(nextTab);
+    },
+    [adminTab]
+  );
+
+  // Prevent browser Back button from exiting the web app; navigate inside the app instead
+  useEffect(() => {
+    const currentUrl = window.location.href;
+    if (window.history.state?.__vmGuard !== 'active') {
+      window.history.replaceState({ __vmGuard: 'root' }, '', currentUrl);
+      window.history.pushState({ __vmGuard: 'active', gestured: false }, '', currentUrl);
+    }
+
+    const armHistoryGuard = () => {
+      if (window.history.state?.__vmGuard !== 'active' || !window.history.state?.gestured) {
+        window.history.pushState({ __vmGuard: 'active', gestured: true }, '', window.location.href);
+      }
+    };
+
+    const handlePopState = () => {
+      // Immediately re-push guard entry so Back never leaves the web page
+      window.history.pushState({ __vmGuard: 'active', gestured: false }, '', window.location.href);
+
+      const state = latestNavStateRef.current;
+
+      if (state.mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
+
+      if (childBackHandlerRef.current && childBackHandlerRef.current()) {
+        return;
+      }
+
+      if (state.session) {
+        while (navStackRef.current.length > 0) {
+          const prev = navStackRef.current.pop()!;
+          if (prev.role !== state.session.role) continue;
+          if (prev.role === 'student') {
+            setActiveDeckId(prev.deckId);
+            setWrongReviewIds(prev.wrongReviewIds);
+            setStudentTab(prev.tab);
+          } else {
+            setAdminTab(prev.tab);
+          }
+          return;
+        }
+
+        if (state.session.role === 'student' && state.studentTab !== 'decks') {
+          setWrongReviewIds([]);
+          setStudentTab('decks');
+          return;
+        }
+
+        if (state.session.role === 'admin' && state.adminTab !== 'dashboard') {
+          setAdminTab('dashboard');
+          return;
+        }
+      }
+
+      const now = Date.now();
+      if (now - lastBackToastAtRef.current > 2500) {
+        lastBackToastAtRef.current = now;
+        showToast('현재 메인 화면입니다. 뒤로 가기로 페이지가 종료되지 않습니다.', 'info');
+      }
+    };
+
+    window.addEventListener('pointerdown', armHistoryGuard, { capture: true, passive: true });
+    window.addEventListener('keydown', armHistoryGuard, { capture: true, passive: true });
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      window.removeEventListener('pointerdown', armHistoryGuard, { capture: true });
+      window.removeEventListener('keydown', armHistoryGuard, { capture: true });
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [showToast]);
+
   const currentStudent =
     session?.role === 'student'
       ? students.find((s) => s.id === session.studentId) || null
@@ -170,6 +312,7 @@ export default function App() {
 
   const handleStudentLogin = (studentId: string, remember: boolean) => {
     const next: Session = { role: 'student', studentId };
+    navStackRef.current = [];
     setSession(next);
     setStudentTab('decks');
     try {
@@ -185,6 +328,7 @@ export default function App() {
 
   const handleAdminLogin = (level: 'teacher' | 'superadmin') => {
     const next: Session = { role: 'admin', adminLevel: level };
+    navStackRef.current = [];
     setSession(next);
     setAdminTab('dashboard');
     try {
@@ -200,6 +344,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    navStackRef.current = [];
     setSession(null);
     setWrongReviewIds([]);
     setMobileMenuOpen(false);
@@ -794,8 +939,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (session.role === 'student') setStudentTab('decks');
-                  else setAdminTab('dashboard');
+                  if (session.role === 'student') navigateStudentTab('decks', { wrongIds: [] });
+                  else navigateAdminTab('dashboard');
                 }}
                 className="flex items-center gap-2.5 text-left min-w-0"
               >
@@ -831,8 +976,7 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => {
-                            setWrongReviewIds([]);
-                            setStudentTab(item.id);
+                            navigateStudentTab(item.id, { wrongIds: [] });
                           }}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
                             active
@@ -852,7 +996,7 @@ export default function App() {
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => setAdminTab(item.id)}
+                          onClick={() => navigateAdminTab(item.id)}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
                             active
                               ? 'bg-[#1B365D] text-white shadow-xs'
@@ -945,8 +1089,7 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => {
-                            setWrongReviewIds([]);
-                            setStudentTab(item.id);
+                            navigateStudentTab(item.id, { wrongIds: [] });
                             setMobileMenuOpen(false);
                           }}
                           className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold shrink-0 ${
@@ -966,7 +1109,7 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => {
-                            setAdminTab(item.id);
+                            navigateAdminTab(item.id);
                             setMobileMenuOpen(false);
                           }}
                           className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold shrink-0 ${
@@ -993,13 +1136,10 @@ export default function App() {
                     decks={decks}
                     settings={settings}
                     onOpenStudy={(deckId) => {
-                      setActiveDeckId(deckId);
-                      setWrongReviewIds([]);
-                      setStudentTab('study');
+                      navigateStudentTab('study', { deckId, wrongIds: [] });
                     }}
                     onOpenQuiz={(deckId) => {
-                      setActiveDeckId(deckId);
-                      setStudentTab('quiz');
+                      navigateStudentTab('quiz', { deckId });
                     }}
                   />
                 )}
@@ -1017,9 +1157,9 @@ export default function App() {
                     onExitWrongReview={() => setWrongReviewIds([])}
                     onToggleMemorized={handleToggleMemorized}
                     onGoToQuiz={(deckId) => {
-                      setActiveDeckId(deckId);
-                      setStudentTab('quiz');
+                      navigateStudentTab('quiz', { deckId });
                     }}
+                    onRegisterBackHandler={registerBackHandler}
                   />
                 )}
                 {studentTab === 'quiz' && (
@@ -1031,11 +1171,10 @@ export default function App() {
                     onSelectDeck={setActiveDeckId}
                     onSubmitQuizResult={handleSubmitQuizResult}
                     onGoToStudy={(deckId, wrongIds) => {
-                      setActiveDeckId(deckId);
-                      setWrongReviewIds(wrongIds || []);
-                      setStudentTab('study');
+                      navigateStudentTab('study', { deckId, wrongIds: wrongIds || [] });
                     }}
                     showToast={showToast}
+                    onRegisterBackHandler={registerBackHandler}
                   />
                 )}
                 {studentTab === 'ranking' && (
@@ -1044,8 +1183,7 @@ export default function App() {
                     students={students}
                     decks={decks}
                     onChallengeDeck={(deckId) => {
-                      setActiveDeckId(deckId);
-                      setStudentTab('quiz');
+                      navigateStudentTab('quiz', { deckId });
                     }}
                   />
                 )}
