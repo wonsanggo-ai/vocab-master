@@ -20,9 +20,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsAccent: 'en-US',
   ttsRate: 0.95,
   liveWordsSheetUrl:
-    'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv',
+    'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv&sheet=%EB%8B%A8%EC%96%B4%EC%9E%A5',
   liveStudentsSheetUrl:
-    'https://docs.google.com/spreadsheets/d/1Vj7WtI3h9XxdctmTrxjjRAAY6OQpcO1WbpmGkPxrjIc/gviz/tq?tqx=out:csv',
+    'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv&sheet=%ED%95%99%EC%83%9D%EB%AA%85%EB%A0%AC',
 };
 
 export const DEFAULT_DECKS: VocabDeck[] = [

@@ -201,6 +201,18 @@ export function normalizeGoogleSheetCsvUrl(rawUrl: string): string {
   return url;
 }
 
+export function deriveSheetTabCsvUrl(rawUrl: string, tabName: string): string {
+  const url = (rawUrl || '').trim();
+  const match = url.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (!match) return '';
+  return `https://docs.google.com/spreadsheets/d/${match[1]}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+}
+
+export function getGoogleSheetId(rawUrl: string): string {
+  const match = (rawUrl || '').trim().match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : '';
+}
+
 export function parseWordRowsFromText(text: string): ParsedWordRow[] {
   const rows = parseDelimitedText(text);
   if (rows.length < 2) return [];

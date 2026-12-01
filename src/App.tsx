@@ -39,6 +39,7 @@ import type {
   VocabDeck,
 } from './types';
 import {
+  deriveSheetTabCsvUrl,
   extractSchoolMetaFromRows,
   makeWordId,
   normalizeGoogleSheetCsvUrl,
@@ -104,7 +105,10 @@ function loadPersistedData(): {
               liveWordsSheetUrl:
                 parsed.settings.liveWordsSheetUrl || DEFAULT_SETTINGS.liveWordsSheetUrl,
               liveStudentsSheetUrl:
-                parsed.settings.liveStudentsSheetUrl || DEFAULT_SETTINGS.liveStudentsSheetUrl,
+                !parsed.settings.liveStudentsSheetUrl ||
+                parsed.settings.liveStudentsSheetUrl.includes('1Vj7WtI3h9XxdctmTrxjjRAAY6OQpcO1WbpmGkPxrjIc')
+                  ? DEFAULT_SETTINGS.liveStudentsSheetUrl
+                  : parsed.settings.liveStudentsSheetUrl,
             }
           : DEFAULT_SETTINGS,
       };
@@ -580,10 +584,12 @@ export default function App() {
     const paramOrg = params.get('org')?.trim() || '';
 
     if (paramSheet || paramStudents || paramOrg) {
+      const derivedStudents =
+        paramStudents || (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '학생명렬') : '');
       setSettings((prev) => ({
         ...prev,
         liveWordsSheetUrl: paramSheet || prev.liveWordsSheetUrl,
-        liveStudentsSheetUrl: paramStudents || prev.liveStudentsSheetUrl,
+        liveStudentsSheetUrl: derivedStudents || prev.liveStudentsSheetUrl,
         orgName: paramOrg || prev.orgName,
       }));
     }
@@ -619,7 +625,10 @@ export default function App() {
         .catch(() => {});
     }
 
-    const studentsUrlToSync = paramStudents || settings.liveStudentsSheetUrl;
+    const studentsUrlToSync =
+      paramStudents ||
+      (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '학생명렬') : '') ||
+      settings.liveStudentsSheetUrl;
     if (studentsUrlToSync) {
       void syncStudentsFromSheetUrl(studentsUrlToSync, true);
     }
@@ -637,7 +646,19 @@ export default function App() {
     const normalized = normalizeGoogleSheetCsvUrl(trimmed);
     const ok = await syncWordsFromSheetUrl(normalized, false);
     if (ok) {
-      setSettings((prev) => ({ ...prev, liveWordsSheetUrl: normalized }));
+      const autoStudentsTab = deriveSheetTabCsvUrl(trimmed, '학생명렬');
+      let syncedStudents = false;
+      if (autoStudentsTab) {
+        syncedStudents = await syncStudentsFromSheetUrl(autoStudentsTab, true);
+      }
+      setSettings((prev) => ({
+        ...prev,
+        liveWordsSheetUrl: normalized,
+        ...(syncedStudents ? { liveStudentsSheetUrl: autoStudentsTab } : {}),
+      }));
+      if (syncedStudents) {
+        showToast('같은 시트의 [학생명렬] 탭도 자동으로 함께 연동되었습니다!', 'success');
+      }
     }
   };
 

@@ -3,6 +3,7 @@ import { Copy, Download, KeyRound, RefreshCw, Share2, Trash2, UserPlus } from 'l
 import type { AppSettings, ParsedStudentRow, Student } from '../types';
 import {
   downloadCsvFile,
+  getGoogleSheetId,
   getStudentAvgTimeAttack,
   normalizeGoogleSheetCsvUrl,
   parseStudentRowsFromText,
@@ -53,9 +54,11 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
     const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || '');
     const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || liveStudentUrl);
     if (!normWords && !normStudents) return '';
+    const sameSheet =
+      normWords && normStudents && getGoogleSheetId(normWords) && getGoogleSheetId(normWords) === getGoogleSheetId(normStudents);
     const params = new URLSearchParams();
     if (normWords) params.set('sheet', normWords);
-    if (normStudents) params.set('students', normStudents);
+    if (normStudents && !sameSheet) params.set('students', normStudents);
     if (settings.orgName) params.set('org', settings.orgName);
     return `${base}?${params.toString()}`;
   })();
@@ -157,8 +160,8 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
               구글 시트 학생 명렬 실시간 자동 연동
             </h2>
             <p className="text-sky-100 text-xs sm:text-sm mt-1">
-              학생 명렬 구글 시트(<code>학생아이디, 이름, 학년, 반, 비밀번호</code>)를 연결해 두면,
-              시트에 학생을 추가·수정할 때마다 앱에 <strong>자동으로 최신 명렬이 반영</strong>됩니다.
+              통합 마스터 구글 시트의 <strong>학생명렬</strong> 탭(<code>학생아이디, 이름, 학년, 반, 비밀번호</code>)이 기본 연동되어 있습니다.
+              원하면 별도의 학생 명렬 시트 URL로 변경할 수도 있습니다.
             </p>
           </div>
           {settings.liveStudentsSheetUrl && (

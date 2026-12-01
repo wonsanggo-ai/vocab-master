@@ -19,6 +19,7 @@ import type { AppSettings, ParsedWordRow, VocabDeck, VocabWord } from '../types'
 import {
   downloadCsvFile,
   getDeckUnits,
+  getGoogleSheetId,
   normalizeGoogleSheetCsvUrl,
   parseWordRowsFromText,
 } from '../utils/helpers';
@@ -175,9 +176,11 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
     const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || liveUrlInput);
     const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || '');
     if (!normWords && !normStudents) return '';
+    const sameSheet =
+      normWords && normStudents && getGoogleSheetId(normWords) && getGoogleSheetId(normWords) === getGoogleSheetId(normStudents);
     const params = new URLSearchParams();
     if (normWords) params.set('sheet', normWords);
-    if (normStudents) params.set('students', normStudents);
+    if (normStudents && !sameSheet) params.set('students', normStudents);
     if (settings.orgName) params.set('org', settings.orgName);
     return `${base}?${params.toString()}`;
   })();
@@ -288,11 +291,11 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
               LIVE GOOGLE SHEETS AUTO-SYNC
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold">
-              교사 구글 시트 실시간 자동 연동 &amp; 학급 배포 링크
+              통합 구글 시트 실시간 자동 연동 (단어장 + 학생명렬)
             </h2>
             <p className="text-sky-100 text-xs sm:text-sm mt-1">
-              구글 시트를 <strong>파일 &gt; 공유 &gt; 웹에 게시(CSV)</strong>한 뒤 아래에 연결하면,
-              교사가 시트에 단어를 추가·수정할 때마다 학생들이 앱을 열면 <strong>즉시 최신 단어가 자동 반영</strong>됩니다.
+              <strong>단어장</strong> 탭과 <strong>학생명렬</strong> 탭이 함께 들어 있는 구글 시트 URL 하나만 연결하면,
+              시트를 수정할 때마다 <strong>단어장·학교명·학생 명렬이 모두 자동으로 반영</strong>됩니다.
             </p>
           </div>
           {settings.liveWordsSheetUrl && (
