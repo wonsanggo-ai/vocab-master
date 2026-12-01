@@ -3,6 +3,7 @@ import {
   BarChart3,
   CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
   FileSpreadsheet,
   GraduationCap,
   Layers,
@@ -11,15 +12,18 @@ import {
   LogOut,
   Menu,
   RefreshCw,
+  Scale,
   Trophy,
   Users,
   X,
 } from 'lucide-react';
 import { AdminAssessmentView } from './components/AdminAssessmentView';
 import { AdminResourcesView } from './components/AdminResourcesView';
+import { AdminStandardizationView } from './components/AdminStandardizationView';
 import { AdminStatsView } from './components/AdminStatsView';
 import { AdminStudentsView } from './components/AdminStudentsView';
 import { LoginView } from './components/LoginView';
+import { StudentAssessmentView } from './components/StudentAssessmentView';
 import { StudentDecksView } from './components/StudentDecksView';
 import { StudentQuizView } from './components/StudentQuizView';
 import { StudentRankingView } from './components/StudentRankingView';
@@ -914,6 +918,7 @@ export default function App() {
     { id: 'decks', label: '단어장 탐색', icon: LayoutGrid },
     { id: 'study', label: '단어 암기', icon: Layers },
     { id: 'quiz', label: '영어 테스트', icon: CheckCircle2 },
+    { id: 'assessment', label: '수행평가 안내', icon: ClipboardList },
     { id: 'ranking', label: '그룹 랭킹', icon: Trophy },
   ];
 
@@ -922,6 +927,7 @@ export default function App() {
     { id: 'resources', label: '단어장 리소스', icon: FileSpreadsheet },
     { id: 'students', label: '학생 관리', icon: Users },
     { id: 'assessment', label: '평가 설계', icon: ClipboardCheck },
+    { id: 'standardization', label: '내부 표준화', icon: Scale },
     { id: 'stats', label: '통계 · 설정', icon: BarChart3 },
   ];
 
@@ -1201,6 +1207,16 @@ export default function App() {
                     onRegisterBackHandler={registerBackHandler}
                   />
                 )}
+                {studentTab === 'assessment' && (
+                  <StudentAssessmentView
+                    student={currentStudent}
+                    decks={decks}
+                    settings={settings}
+                    onOpenStudy={(deckId) => {
+                      navigateStudentTab('study', { deckId, wrongIds: [] });
+                    }}
+                  />
+                )}
                 {studentTab === 'ranking' && (
                   <StudentRankingView
                     currentStudent={currentStudent}
@@ -1264,6 +1280,9 @@ export default function App() {
                     settings={settings}
                     showToast={showToast}
                   />
+                )}
+                {adminTab === 'standardization' && (
+                  <AdminStandardizationView showToast={showToast} />
                 )}
                 {adminTab === 'stats' && (
                   <AdminStatsView

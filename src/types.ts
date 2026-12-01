@@ -74,8 +74,8 @@ export type Session =
   | { role: 'admin'; adminLevel: 'teacher' | 'superadmin' }
   | null;
 
-export type StudentTab = 'decks' | 'study' | 'quiz' | 'ranking';
-export type AdminTab = 'dashboard' | 'resources' | 'students' | 'assessment' | 'stats';
+export type StudentTab = 'decks' | 'study' | 'quiz' | 'assessment' | 'ranking';
+export type AdminTab = 'dashboard' | 'resources' | 'students' | 'assessment' | 'standardization' | 'stats';
 
 export type SchoolLevel = 'middle' | 'high';
 export type CurriculumSubjectId = 'middle_english' | 'high_common1' | 'high_common2';
@@ -106,6 +106,40 @@ export interface LessonPlanRow {
   session: string;
   methods: string;
   focus: string;
+  wheretoTags?: string[]; // W, H, E, R, E2, T, O
+}
+
+export interface TaskSpecificRubricRow {
+  criterionId: string;
+  element: string;
+  points: number;
+  veryHighSpec: string;
+  highSpec: string;
+  mediumSpec: string;
+  lowSpec: string;
+  bandNotes: string; // 경계 특성·채점 합의 메모
+}
+
+export interface CalibrationSample {
+  id: string;
+  label: string; // 예: 표본 A (익명)
+  excerpt: string; // 학생 답안/발화 요약 또는 특징
+  assignedBand: 'veryHigh' | 'high' | 'medium' | 'low';
+  scoresByTeacher: Record<string, Record<string, number>>; // teacherName -> criterionId -> score
+  consensusNote: string; // 해당 밴드 특성 및 협의 근거 메모
+}
+
+export interface StandardizationSession {
+  id: string;
+  updatedAt: string;
+  planId: string;
+  planTitle: string;
+  taskFormat: AssessmentFormat;
+  taskTitle: string;
+  teachers: string[];
+  taskSpecificRubric: TaskSpecificRubricRow[];
+  samples: CalibrationSample[];
+  generalAgreementNote: string;
 }
 
 export interface PerformanceTaskSection {
@@ -184,6 +218,8 @@ export interface AssessmentDesignPlan {
   rubric: RubricCriterion[];
   lessonPlans: LessonPlanRow[];
   linkedDeckId?: string;
+  transferGoal?: string; // UbD Stage 1 전이 목표
+  publishedToStudents?: boolean; // 학생에게 간단 평가 안내 공개 여부
   writtenTask?: PerformanceTaskSection;
   oralTask?: PerformanceTaskSection;
 }

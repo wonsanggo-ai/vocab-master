@@ -60,7 +60,19 @@ import {
 } from '../utils/geminiApi';
 import { buildOfficialEvalPlanHwpxBlob } from '../utils/hwpxExporter';
 
-const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
+export const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
+export const PUBLISHED_ASSESSMENT_STORAGE = 'vocabmaster_published_assessment_v1';
+export const ACTIVE_ASSESSMENT_STORAGE = 'vocabmaster_active_assessment_v1';
+
+const WHERETO_ITEMS: { code: string; title: string }[] = [
+  { code: 'W', title: 'W · 학습 목표와 평가 기준 안내 (Where & What)' },
+  { code: 'H', title: 'H · 흥미 유발 및 동기 부여 (Hook & Hold)' },
+  { code: 'E', title: 'E · 핵심 개념 탐구·경험·연습 (Equip & Experience)' },
+  { code: 'R', title: 'R · 성찰·재고·초안 수정 (Rethink & Revise)' },
+  { code: 'E2', title: 'E2 · 자기평가 및 동료 피드백 (Evaluate)' },
+  { code: 'T', title: 'T · 학생 맞춤형 개별화 지원 (Tailor)' },
+  { code: 'O', title: 'O · 학습 흐름의 체계적 조직 (Organize)' },
+];
 
 interface AdminAssessmentViewProps {
   decks: VocabDeck[];
@@ -240,6 +252,43 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   const normalizedPlan = useMemo(() => ensureDualTasks(plan), [plan]);
   const activeTask: PerformanceTaskSection =
     activeTaskTab === 'written' ? normalizedPlan.writtenTask! : normalizedPlan.oralTask!;
+
+  // Keep active working plan synced for Internal Standardization tab & Student Guide (when published)
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_ASSESSMENT_STORAGE, JSON.stringify(normalizedPlan));
+      if (normalizedPlan.publishedToStudents) {
+        localStorage.setItem(PUBLISHED_ASSESSMENT_STORAGE, JSON.stringify(normalizedPlan));
+      }
+    } catch {
+      // ignore
+    }
+  }, [normalizedPlan]);
+
+  const handleTogglePublishToStudents = () => {
+    const nextPub = !normalizedPlan.publishedToStudents;
+    const nextPlan: AssessmentDesignPlan = {
+      ...normalizedPlan,
+      publishedToStudents: nextPub,
+      updatedAt: new Date().toISOString(),
+    };
+    setPlan(nextPlan);
+    try {
+      if (nextPub) {
+        localStorage.setItem(PUBLISHED_ASSESSMENT_STORAGE, JSON.stringify(nextPlan));
+      } else {
+        localStorage.removeItem(PUBLISHED_ASSESSMENT_STORAGE);
+      }
+    } catch {
+      // ignore
+    }
+    showToast(
+      nextPub
+        ? '학생 모드의 [수행평가 안내] 탭에 간단 요약본이 공개되었습니다!'
+        : '학생 공개가 해제되었습니다.',
+      nextPub ? 'success' : 'info'
+    );
+  };
 
   const updateActiveTask = (updater: (prevTask: PerformanceTaskSection) => PerformanceTaskSection) => {
     setPlan((prev) => {
@@ -1377,6 +1426,19 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
           <div className="no-print flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              onClick={handleTogglePublishToStudents}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                normalizedPlan.publishedToStudents
+                  ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600'
+                  : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+              }`}
+              title="학생 화면의 [수행평가 안내] 탭에 핵심 요약(영역·비율·시기·핵심질문·AI기준·자기점검)만 공개합니다"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              {normalizedPlan.publishedToStudents ? '학생 공개 중 ✓' : '학생에게 공개'}
+            </button>
+            <button
+              type="button"
               onClick={handleSavePlan}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1B365D] text-white hover:bg-[#142947] text-xs font-bold"
             >
@@ -1660,6 +1722,23 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
             />
           </div>
+        </div>
+
+        {/* UbD Stage 1: Transfer Goal */}
+        <div className="rounded-xl bg-indigo-50/60 border border-indigo-200/80 p-4 space-y-1.5">
+          <label className="block text-xs font-extrabold text-[#1B365D]">
+            UbD 1단계 · 전이 목표 (Transfer Goal — 학생들이 교실 밖 실제 삶에서 스스로 해낼 수 있는 것)
+          </label>
+          <textarea
+            rows={2}
+            value={
+              plan.transferGoal ??
+              '학생들은 실제 의사소통 맥락에서 목적과 청중을 고려하여 자신의 생각을 영어로 논리적으로 쓰고 말하며 타인과 공감·소통할 수 있다.'
+            }
+            onChange={(e) => setPlan((prev) => ({ ...prev, transferGoal: e.target.value }))}
+            placeholder="예: 학생들은 자신의 삶과 사회 문제를 비판적으로 탐색하여 영어로 설득력 있게 주장하고 청중과 상호작용할 수 있다."
+            className="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-white text-xs leading-relaxed"
+          />
         </div>
 
         {/* Section A: Learning Goals & Assessment Plan */}
@@ -2137,6 +2216,39 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                         }}
                         className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs leading-relaxed"
                       />
+                      <div className="no-print flex flex-wrap items-center gap-1 mt-1.5">
+                        <span className="text-[10px] font-bold text-slate-400 mr-0.5">WHERETO:</span>
+                        {WHERETO_ITEMS.map((wItem) => {
+                          const selected = (lp.wheretoTags || []).includes(wItem.code);
+                          return (
+                            <button
+                              key={wItem.code}
+                              type="button"
+                              title={wItem.title}
+                              onClick={() =>
+                                setPlan((prev) => ({
+                                  ...prev,
+                                  lessonPlans: prev.lessonPlans.map((item, i) => {
+                                    if (i !== idx) return item;
+                                    const cur = item.wheretoTags || [];
+                                    const next = cur.includes(wItem.code)
+                                      ? cur.filter((c) => c !== wItem.code)
+                                      : [...cur, wItem.code];
+                                    return { ...item, wheretoTags: next };
+                                  }),
+                                }))
+                              }
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition ${
+                                selected
+                                  ? 'bg-[#005596] text-white border-[#005596]'
+                                  : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {wItem.code}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </td>
                   </tr>
                 ))}
