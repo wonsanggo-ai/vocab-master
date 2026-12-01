@@ -1,5 +1,9 @@
 import {
+  buildDefaultAbsenteeNotes,
+  buildDefaultAssessmentPurpose,
+  computeDefaultLevelScores,
   CURRICULUM_SUBJECTS,
+  DEFAULT_AI_USAGE_POLICY,
   DOMAIN_LABELS,
   FORMAT_LABELS,
 } from '../data/curriculumData';
@@ -182,6 +186,7 @@ export interface GenerateAssessmentRequest {
 interface RawGeminiAssessmentJson {
   title?: string;
   unitName?: string;
+  assessmentPurposeAndPolicy?: string;
   coreIdeas2022?: string;
   reconstructedCoreIdeas?: string;
   essentialQuestions?: {
@@ -196,9 +201,14 @@ interface RawGeminiAssessmentJson {
   };
   taskDescription?: string;
   taskSteps?: string;
+  aiUsagePolicy?: {
+    allowed?: string;
+    prohibited?: string;
+  };
   rubric?: Array<{
     element?: string;
     points?: number;
+    levelScores?: number[];
     veryHigh?: string;
     high?: string;
     medium?: string;
@@ -317,6 +327,7 @@ ${formatGuide}
 {
   "title": "수행평가명",
   "unitName": "단원명(영문 또는 한영 병기)",
+  "assessmentPurposeAndPolicy": "가. ...\n나. ...\n다. ...\n라. ...\n마. ... 형태의 평가 목적·방향·방침 (5~7개 항목)",
   "coreIdeas2022": "2022 개정 영어과 핵심 아이디어 (1~3줄)",
   "reconstructedCoreIdeas": "핵심 개념을 반영해 재구성된 핵심 아이디어 (1~3줄)",
   "essentialQuestions": {
@@ -330,11 +341,16 @@ ${formatGuide}
     "attitude": "가치·태도 요소"
   },
   "taskDescription": "실제적 맥락(GRASPS/RAFTs 등)이 담긴 평가 문항 및 수행과제 개요",
-  "taskSteps": "1) ...\n2) ...\n3) ...\n4) ... 형태의 단계별 수행 절차",
+  "taskSteps": "1. 분석: ...\n2. 형성평가: ...\n3. 제작/연습: ...\n4. 최종 평가: ... 형태의 단계별 수행 절차",
+  "aiUsagePolicy": {
+    "allowed": "허용되는 AI 도구 활용 범위 (예: 유의어 사전 활용, 문법·구두점 교정 등)",
+    "prohibited": "금지되는 AI 도구 활용 범위 (예: AI 전체 본문 자동 생성, 아이디어 무단 복제 등)"
+  },
   "rubric": [
     {
       "element": "평가 요소명",
       "points": 40,
+      "levelScores": [40, 30, 20, 10],
       "veryHigh": "매우 높음 수준 설명",
       "high": "높음 수준 설명",
       "medium": "보통 수준 설명",
@@ -394,15 +410,22 @@ ${formatGuide}
   }
 
   const rubric: RubricCriterion[] = Array.isArray(parsed.rubric) && parsed.rubric.length > 0
-    ? parsed.rubric.map((r, i) => ({
-        id: `ai-rub-${Date.now()}-${i}`,
-        element: String(r.element || `평가 요소 ${i + 1}`),
-        points: Number(r.points) || 25,
-        veryHigh: String(r.veryHigh || ''),
-        high: String(r.high || ''),
-        medium: String(r.medium || ''),
-        low: String(r.low || ''),
-      }))
+    ? parsed.rubric.map((r, i) => {
+        const pts = Number(r.points) || 25;
+        const rawScores = Array.isArray(r.levelScores) && r.levelScores.length === 4
+          ? (r.levelScores.map((n) => Number(n) || 0) as [number, number, number, number])
+          : computeDefaultLevelScores(pts);
+        return {
+          id: `ai-rub-${Date.now()}-${i}`,
+          element: String(r.element || `평가 요소 ${i + 1}`),
+          points: pts,
+          levelScores: rawScores,
+          veryHigh: String(r.veryHigh || ''),
+          high: String(r.high || ''),
+          medium: String(r.medium || ''),
+          low: String(r.low || ''),
+        };
+      })
     : [];
 
   const lessonPlans: LessonPlanRow[] =
@@ -415,14 +438,23 @@ ${formatGuide}
         }))
       : [];
 
+  const finalTitle = parsed.title || req.topic || '영어과 수행평가 설계';
+
   return {
     schoolLevel: req.schoolLevel,
     subjectId: req.subjectId,
     schoolName: req.schoolName || '대구미래학교',
     grade: req.grade || subject.defaultGrade,
+    assessmentPurposeAndPolicy:
+      parsed.assessmentPurposeAndPolicy || buildDefaultAssessmentPurpose(subject.name),
+    aiUsagePolicy: {
+      allowed: parsed.aiUsagePolicy?.allowed || DEFAULT_AI_USAGE_POLICY.allowed,
+      prohibited: parsed.aiUsagePolicy?.prohibited || DEFAULT_AI_USAGE_POLICY.prohibited,
+    },
+    absenteeAndNotes: buildDefaultAbsenteeNotes(finalTitle),
     domain: req.domain,
     format: req.format,
-    title: parsed.title || req.topic || '영어과 수행평가 설계',
+    title: finalTitle,
     unitName: parsed.unitName || req.unitName || 'Unit Plan',
     competencies: req.competencies,
     coreConcepts: req.coreConcepts,
@@ -456,102 +488,429 @@ function escapeHtml(text: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function buildAssessmentHtmlDocument(plan: AssessmentDesignPlan): string {
+function renderLinesAsParagraphs(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .map((line) => {
+      const indent = line.startsWith('  ') ? ' style="padding-left: 14px;"' : '';
+      return `<p class="body-line"${indent}>${escapeHtml(line.trim())}</p>`;
+    })
+    .join('\n');
+}
+
+export function buildOfficialEvalPlanHtmlDocument(plan: AssessmentDesignPlan): string {
   const subject = CURRICULUM_SUBJECTS[plan.subjectId];
   const matchedStandards = subject.standards.filter((s) =>
     plan.achievementCodes.includes(s.code)
   );
   const totalPoints = plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const semester = plan.academicYearSemester?.trim() || '2026학년도 1학기';
+  const credits = plan.credits?.trim() || (plan.schoolLevel === 'high' ? '3' : '3~4');
+  const scale = plan.achievementScale?.trim() || '5단계';
+  const targetClasses = plan.targetClasses?.trim() || `${plan.grade} 전체`;
+  const teacherName = plan.teacherName?.trim() || '담당교사';
+  const reflectionRatio = plan.reflectionRatio?.trim() || '50%';
+  const assessmentPeriod = plan.assessmentPeriod?.trim() || '학기 중(수업 연계)';
+  const evalMethodShort = plan.format === 'written' ? '서답형(서논술형)' : '구술형';
+  const purposeText =
+    plan.assessmentPurposeAndPolicy?.trim() || buildDefaultAssessmentPurpose(subject.name);
+  const aiAllowed = plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
+  const aiProhibited =
+    plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+  const absenteeText =
+    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(plan.title);
+
+  const coreIdeaCombined = [plan.coreIdeas2022, plan.reconstructedCoreIdeas]
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .join('\n');
+
+  const questionsCombined = [
+    plan.essentialQuestions.factual ? `[사실적] ${plan.essentialQuestions.factual}` : '',
+    plan.essentialQuestions.conceptual ? `[개념적] ${plan.essentialQuestions.conceptual}` : '',
+    plan.essentialQuestions.debatable ? `[토론적] ${plan.essentialQuestions.debatable}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const taskFlowCombined = [plan.taskDescription, plan.taskSteps]
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .join('\n');
+
+  const rubricCount = Math.max(1, plan.rubric.length);
 
   return `<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8" />
-<title>${escapeHtml(plan.title)} — 대구미래역량교육과정 평가 설계서</title>
+<title>${escapeHtml(semester)} (${escapeHtml(subject.name)})과 평가 운영 계획 — ${escapeHtml(plan.title)}</title>
 <style>
-  body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; color: #1e293b; max-width: 960px; margin: 24px auto; padding: 0 20px; line-height: 1.55; font-size: 13px; }
-  h1 { font-size: 20px; color: #1B365D; border-bottom: 2px solid #1B365D; padding-bottom: 8px; margin-bottom: 16px; }
-  h2 { font-size: 15px; color: #005596; margin: 22px 0 8px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
-  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: top; text-align: left; }
-  th { background: #f1f5f9; font-weight: 700; color: #1B365D; }
-  .meta-th { width: 15%; text-align: center; }
-  .center { text-align: center; }
-  .note { font-size: 11px; color: #64748b; margin-top: 24px; text-align: right; }
+  @page { size: A4 portrait; margin: 14mm 14mm 14mm 14mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', sans-serif;
+    color: #111827;
+    background: #f8fafc;
+    margin: 0;
+    padding: 0;
+    font-size: 10.5pt;
+    line-height: 1.5;
+  }
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: #1B365D;
+    color: #ffffff;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .toolbar button {
+    background: #ffffff;
+    color: #1B365D;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+  .toolbar button:hover { background: #e0f2fe; }
+  .sheet {
+    max-width: 210mm;
+    margin: 18px auto 36px;
+    background: #ffffff;
+    padding: 16mm 14mm;
+    box-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 10px;
+    table-layout: fixed;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  th, td {
+    border: 1px solid #334155;
+    padding: 5px 8px;
+    vertical-align: middle;
+    font-size: 9.5pt;
+  }
+  th {
+    background: #eef2f7;
+    font-weight: 700;
+    text-align: center;
+    color: #0f172a;
+  }
+  td { text-align: left; }
+  td.center { text-align: center; }
+  .doc-title-tbl td {
+    border: 2px solid #1B365D;
+    background: #f1f5f9;
+    text-align: center;
+    font-size: 14pt;
+    font-weight: 800;
+    padding: 10px 12px;
+    color: #0f172a;
+    letter-spacing: -0.3px;
+  }
+  .sec-bar-tbl { margin-top: 14px; margin-bottom: 10px; }
+  .sec-bar-tbl .num-cell {
+    width: 38px;
+    background: #1B365D;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 12pt;
+    text-align: center;
+    border: 1.5px solid #1B365D;
+  }
+  .sec-bar-tbl .title-cell {
+    background: #e2e8f0;
+    color: #0f172a;
+    font-weight: 800;
+    font-size: 11.5pt;
+    padding: 6px 12px;
+    border: 1.5px solid #1B365D;
+  }
+  h3.sub-heading {
+    font-size: 10.5pt;
+    font-weight: 800;
+    margin: 14px 0 6px;
+    color: #0f172a;
+  }
+  h4.task-heading {
+    font-size: 10pt;
+    font-weight: 700;
+    margin: 10px 0 6px;
+    color: #1B365D;
+  }
+  p.body-line {
+    margin: 2px 0;
+    font-size: 9.5pt;
+    line-height: 1.55;
+  }
+  .rubric-tbl th { background: #eef2f7; }
+  .rubric-tbl td.elem-cell {
+    text-align: center;
+    font-weight: 700;
+    background: #f8fafc;
+  }
+  .rubric-tbl td.score-cell {
+    text-align: center;
+    font-weight: 700;
+  }
+  .foot-note {
+    margin-top: 18px;
+    font-size: 8.5pt;
+    color: #64748b;
+    text-align: right;
+  }
+  @media print {
+    body { background: #ffffff; }
+    .toolbar { display: none !important; }
+    .sheet {
+      margin: 0;
+      padding: 0;
+      max-width: none;
+      box-shadow: none;
+    }
+    table { page-break-inside: auto; }
+    tr { page-break-inside: avoid; page-break-after: auto; }
+  }
 </style>
 </head>
 <body>
-  <h1>교수·학습 및 평가 운영 계획 설계서 — ${escapeHtml(plan.title)}</h1>
-  <table>
-    <tr>
-      <th class="meta-th">학교명</th><td>${escapeHtml(plan.schoolName)}</td>
-      <th class="meta-th">학년</th><td>${escapeHtml(plan.grade)}</td>
-      <th class="meta-th">과목</th><td>${escapeHtml(subject.name)}</td>
-    </tr>
-    <tr>
-      <th class="meta-th">영역(기능)</th><td>${escapeHtml(DOMAIN_LABELS[plan.domain].label)}</td>
-      <th class="meta-th">평가 유형</th><td>${escapeHtml(FORMAT_LABELS[plan.format].label)}</td>
-      <th class="meta-th">단원명</th><td>${escapeHtml(plan.unitName)}</td>
-    </tr>
-    <tr>
-      <th class="meta-th">핵심 목표 역량</th><td colspan="5">${escapeHtml(plan.competencies.join(', '))}</td>
-    </tr>
-  </table>
+  <div class="toolbar">
+    <div><strong>공식 평가 운영 계획 서식 미리보기</strong> — 인쇄(PDF 저장) 또는 전체 선택(Ctrl+A → Ctrl+C) 후 한글(HWP)에 붙여넣을 수 있습니다.</div>
+    <button type="button" onclick="window.print()">인쇄 / PDF 저장</button>
+  </div>
 
-  <h2>1. 학습목표 및 평가 계획</h2>
-  <table>
-    <tr><th style="width:18%">2022 핵심 아이디어</th><td>${escapeHtml(plan.coreIdeas2022)}</td></tr>
-    <tr><th>재구성된 핵심 아이디어</th><td>${escapeHtml(plan.reconstructedCoreIdeas)}</td></tr>
-    <tr><th>핵심 개념 / 수행지시어</th><td><strong>핵심 개념:</strong> ${escapeHtml(plan.coreConcepts.join(', '))}<br/><strong>수행지시어:</strong> ${escapeHtml(plan.commandTerms.join(', '))}</td></tr>
-    <tr><th>핵심 질문</th><td><strong>[사실적]</strong> ${escapeHtml(plan.essentialQuestions.factual)}<br/><strong>[개념적]</strong> ${escapeHtml(plan.essentialQuestions.conceptual)}<br/><strong>[토론적]</strong> ${escapeHtml(plan.essentialQuestions.debatable)}</td></tr>
-    <tr><th>교육과정 성취기준</th><td>${matchedStandards.map((s) => `${escapeHtml(s.code)} ${escapeHtml(s.text)}`).join('<br/>')}</td></tr>
-    <tr><th>학습 내용 요소</th><td><strong>[지식·이해]</strong> ${escapeHtml(plan.contentElements.knowledge)}<br/><strong>[과정·기능]</strong> ${escapeHtml(plan.contentElements.process)}<br/><strong>[가치·태도]</strong> ${escapeHtml(plan.contentElements.attitude)}</td></tr>
-    <tr><th>수행과제 및 절차</th><td><strong>${escapeHtml(plan.taskDescription)}</strong><br/><br/>${escapeHtml(plan.taskSteps)}</td></tr>
-  </table>
+  <div class="sheet">
+    <!-- 문서 제목 -->
+    <table class="doc-title-tbl">
+      <tr>
+        <td>${escapeHtml(semester)} (${escapeHtml(subject.name)})과 평가 운영 계획</td>
+      </tr>
+    </table>
 
-  <h2>2. 채점 기준표 (총 ${totalPoints}점)</h2>
-  <table>
-    <tr>
-      <th style="width:16%">평가 요소 (배점)</th>
-      <th style="width:21%">매우 높음 (정확하게)</th>
-      <th style="width:21%">높음 (대체로)</th>
-      <th style="width:21%">보통 (부분적으로)</th>
-      <th style="width:21%">낮음 (제한적으로)</th>
-    </tr>
-    ${plan.rubric
-      .map(
-        (r) => `<tr>
-      <td><strong>${escapeHtml(r.element)}</strong><br/>(${r.points}점)</td>
-      <td>${escapeHtml(r.veryHigh)}</td>
-      <td>${escapeHtml(r.high)}</td>
-      <td>${escapeHtml(r.medium)}</td>
-      <td>${escapeHtml(r.low)}</td>
-    </tr>`
-      )
-      .join('')}
-  </table>
+    <!-- 기본 정보 표 -->
+    <table>
+      <tr>
+        <th style="width:16%">학교명</th>
+        <th style="width:10%">학년</th>
+        <th style="width:10%">학점(시수)</th>
+        <th style="width:12%">성취도</th>
+        <th style="width:34%">기준학급(수업 요일)</th>
+        <th style="width:18%">지도교사</th>
+      </tr>
+      <tr>
+        <td class="center">${escapeHtml(plan.schoolName)}</td>
+        <td class="center">${escapeHtml(plan.grade)}</td>
+        <td class="center">${escapeHtml(credits)}</td>
+        <td class="center">${escapeHtml(scale)}</td>
+        <td class="center">${escapeHtml(targetClasses)}</td>
+        <td class="center">${escapeHtml(teacherName)}</td>
+      </tr>
+    </table>
 
-  <h2>3. 차시별 교수·학습-평가 연계 계획</h2>
-  <table>
-    <tr>
-      <th style="width:12%" class="center">차시</th>
-      <th style="width:22%">평가 유형 및 수업 방법</th>
-      <th>수업·평가 연계 주안점 (형성평가·피드백·개별화 전략)</th>
-    </tr>
-    ${plan.lessonPlans
-      .map(
-        (l) => `<tr>
-      <td class="center"><strong>${escapeHtml(l.session)}</strong></td>
-      <td>${escapeHtml(l.methods)}</td>
-      <td>${escapeHtml(l.focus)}</td>
-    </tr>`
-      )
-      .join('')}
-  </table>
+    <!-- 1. 평가 계획 섹션 헤더 -->
+    <table class="sec-bar-tbl">
+      <tr>
+        <td class="num-cell">1</td>
+        <td class="title-cell">평가 계획</td>
+      </tr>
+    </table>
 
-  <p class="note">근거 교육과정: ${escapeHtml(subject.noticeRef)} · VocabMaster 평가 설계 도구 생성</p>
+    <!-- 1. 평가 목적 및 평가 방향, 평가 방침 -->
+    <h3 class="sub-heading">1. 평가 목적 및 평가 방향, 평가 방침</h3>
+    ${renderLinesAsParagraphs(purposeText)}
+
+    <!-- 2. 평가 개요 -->
+    <h3 class="sub-heading">2. 평가 개요</h3>
+    <table>
+      <tr>
+        <th style="width:24%">평가 유형</th>
+        <td class="center">수행평가</td>
+      </tr>
+      <tr>
+        <th>횟수/영역</th>
+        <td class="center"><strong>${escapeHtml(plan.title)}</strong></td>
+      </tr>
+      <tr>
+        <th>평가 방법</th>
+        <td class="center">${escapeHtml(evalMethodShort)} (${escapeHtml(DOMAIN_LABELS[plan.domain].label)})</td>
+      </tr>
+      <tr>
+        <th>영역 만점</th>
+        <td class="center">${totalPoints}점</td>
+      </tr>
+      <tr>
+        <th>반영 비율</th>
+        <td class="center">${escapeHtml(reflectionRatio)}</td>
+      </tr>
+      <tr>
+        <th>교육과정 성취기준</th>
+        <td class="center">${escapeHtml(plan.achievementCodes.join(', '))}</td>
+      </tr>
+      <tr>
+        <th>관련 대단원</th>
+        <td class="center">${escapeHtml(plan.unitName)}</td>
+      </tr>
+      <tr>
+        <th>평가 시기</th>
+        <td class="center">${escapeHtml(assessmentPeriod)}</td>
+      </tr>
+      <tr>
+        <th>동점자 처리기준 순위</th>
+        <td class="center">·</td>
+      </tr>
+      <tr>
+        <th>분할점수 처리 방법</th>
+        <td class="center">성취수준별 추정분할점수 (또는 고정분할점수)</td>
+      </tr>
+    </table>
+
+    <!-- 3. 기준 성취율과 성취도 -->
+    <h3 class="sub-heading">3. 기준 성취율과 성취도</h3>
+    <p class="body-line">가. ${escapeHtml(subject.name)} 과목 성취도는 학업성적관리규정에 따라 산출한다.</p>
+    <p class="body-line">나. 정기시험 및 수행평가의 반영비율 환산 점수의 합계(성취율)에 따라 다음과 같이 평정한다.</p>
+    <table style="margin-top:6px;">
+      <tr>
+        <th style="width:16%">성취율</th>
+        <td class="center">90%이상</td>
+        <td class="center">80%이상 ~ 90%미만</td>
+        <td class="center">70%이상 ~ 80%미만</td>
+        <td class="center">60%이상 ~ 70%미만</td>
+        <td class="center">40%이상 ~ 60%미만</td>
+      </tr>
+      <tr>
+        <th>성취도</th>
+        <td class="center"><strong>A</strong></td>
+        <td class="center"><strong>B</strong></td>
+        <td class="center"><strong>C</strong></td>
+        <td class="center"><strong>D</strong></td>
+        <td class="center"><strong>E</strong></td>
+      </tr>
+    </table>
+    <p class="body-line">다. 최소 성취수준 보장에 관한 사항은 다음에 따른다.</p>
+    <p class="body-line" style="padding-left:14px;">1) 최소 성취수준의 기준 성취율은 40%로 설정한다.</p>
+    <p class="body-line" style="padding-left:14px;">2) 세부 사항은 학업성적관리위원회의 심의를 거쳐 학교장이 최종 결정한다.</p>
+    <p class="body-line" style="padding-left:14px;">3) 최소 성취수준 미도달 예방 및 보충지도는 별도 계획에 의해 실시한다.</p>
+
+    <!-- 4. 수행평가 세부 계획 -->
+    <h3 class="sub-heading">4. 수행평가 세부 계획</h3>
+    <h4 class="task-heading">가. ${escapeHtml(plan.title)}</h4>
+
+    <table>
+      <tr>
+        <th style="width:20%">핵심 아이디어</th>
+        <td colspan="3">${escapeHtml(coreIdeaCombined)}</td>
+      </tr>
+      <tr>
+        <th>핵심질문</th>
+        <td colspan="3">${escapeHtml(questionsCombined)}</td>
+      </tr>
+      <tr>
+        <th>교육과정<br/>성취기준</th>
+        <td colspan="3">${matchedStandards
+          .map((s) => `${escapeHtml(s.code)} ${escapeHtml(s.text)}`)
+          .join('<br/>')}</td>
+      </tr>
+      <tr>
+        <th rowspan="2">학습 내용 요소<br/>(지식, 기능, 태도)</th>
+        <th style="width:27%">지식‧이해</th>
+        <th style="width:27%">과정‧기능</th>
+        <th style="width:26%">가치‧태도</th>
+      </tr>
+      <tr>
+        <td>${escapeHtml(plan.contentElements.knowledge)}</td>
+        <td>${escapeHtml(plan.contentElements.process)}</td>
+        <td>${escapeHtml(plan.contentElements.attitude)}</td>
+      </tr>
+      <tr>
+        <th>수행과제<br/>흐름/단계</th>
+        <td colspan="3">${escapeHtml(taskFlowCombined)}</td>
+      </tr>
+      <tr>
+        <th>AI 활용</th>
+        <td colspan="3">
+          <strong>허용:</strong> ${escapeHtml(aiAllowed)}<br/>
+          <strong>금지:</strong> ${escapeHtml(aiProhibited)}
+        </td>
+      </tr>
+    </table>
+
+    <!-- 평가요소별 배점 요약표 -->
+    <table>
+      <tr>
+        <th rowspan="2" style="width:20%">평가요소별 배점<br/>(총 ${totalPoints}점)</th>
+        ${plan.rubric
+          .map(
+            (r) =>
+              `<th style="width:${Math.floor(80 / rubricCount)}%">${escapeHtml(r.element)}</th>`
+          )
+          .join('')}
+      </tr>
+      <tr>
+        ${plan.rubric.map((r) => `<td class="center"><strong>${r.points}점</strong></td>`).join('')}
+      </tr>
+    </table>
+
+    <!-- 채점 기준표 (HWPX 세로형 3열 4단계 점수 서식) -->
+    <table class="rubric-tbl">
+      <tr>
+        <th style="width:20%">평가 요소<br/>(배점)</th>
+        <th style="width:10%">점수</th>
+        <th style="width:70%">채점 기준</th>
+      </tr>
+      ${plan.rubric
+        .map((r) => {
+          const scores =
+            r.levelScores && r.levelScores.length === 4
+              ? r.levelScores
+              : computeDefaultLevelScores(r.points);
+          return `
+      <tr>
+        <td rowspan="4" class="elem-cell">${escapeHtml(r.element)}<br/>(${r.points})</td>
+        <td class="score-cell">${scores[0]}</td>
+        <td>${escapeHtml(r.veryHigh)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[1]}</td>
+        <td>${escapeHtml(r.high)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[2]}</td>
+        <td>${escapeHtml(r.medium)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[3]}</td>
+        <td>${escapeHtml(r.low)}</td>
+      </tr>`;
+        })
+        .join('')}
+    </table>
+
+    <!-- 5. 유의 사항 -->
+    <h3 class="sub-heading">5. 유의 사항(결시자와 학적변동자 처리 기준 포함)</h3>
+    ${renderLinesAsParagraphs(absenteeText)}
+
+    <p class="foot-note">근거 교육과정: ${escapeHtml(subject.noticeRef)} · VocabMaster 평가 설계 스튜디오 생성</p>
+  </div>
 </body>
 </html>`;
+}
+
+export function buildAssessmentHtmlDocument(plan: AssessmentDesignPlan): string {
+  return buildOfficialEvalPlanHtmlDocument(plan);
 }
 
 export function buildAssessmentMarkdown(plan: AssessmentDesignPlan): string {
@@ -560,46 +919,57 @@ export function buildAssessmentMarkdown(plan: AssessmentDesignPlan): string {
     plan.achievementCodes.includes(s.code)
   );
   const totalPoints = plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const semester = plan.academicYearSemester?.trim() || '2026학년도 1학기';
+  const aiAllowed = plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
+  const aiProhibited =
+    plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
 
   const lines = [
-    `# ${plan.title}`,
-    `- **학교 / 학년 / 과목**: ${plan.schoolName} / ${plan.grade} / ${subject.name}`,
-    `- **영역(기능) / 평가 유형**: ${DOMAIN_LABELS[plan.domain].label} / ${FORMAT_LABELS[plan.format].label}`,
-    `- **단원명**: ${plan.unitName}`,
-    `- **핵심 목표 역량**: ${plan.competencies.join(', ')}`,
-    `- **핵심 개념**: ${plan.coreConcepts.join(', ')} | **수행지시어**: ${plan.commandTerms.join(', ')}`,
+    `# ${semester} (${subject.name})과 평가 운영 계획 — ${plan.title}`,
+    `- **학교명 / 학년 / 학점(시수) / 성취도**: ${plan.schoolName} / ${plan.grade} / ${plan.credits || '3'} / ${plan.achievementScale || '5단계'}`,
+    `- **기준학급 / 지도교사**: ${plan.targetClasses || `${plan.grade} 전체`} / ${plan.teacherName || '담당교사'}`,
+    `- **평가 방법 / 영역 / 반영 비율 / 시기**: ${FORMAT_LABELS[plan.format].label} / ${DOMAIN_LABELS[plan.domain].label} / ${plan.reflectionRatio || '50%'} / ${plan.assessmentPeriod || '학기 중'}`,
+    `- **관련 대단원**: ${plan.unitName}`,
     '',
-    '## 1. 학습목표 및 평가 계획',
-    `- **2022 핵심 아이디어**: ${plan.coreIdeas2022}`,
-    `- **재구성된 핵심 아이디어**: ${plan.reconstructedCoreIdeas}`,
-    `- **핵심 질문**:`,
+    '## 1. 평가 목적 및 평가 방향, 평가 방침',
+    plan.assessmentPurposeAndPolicy?.trim() || buildDefaultAssessmentPurpose(subject.name),
+    '',
+    `## 2. 수행평가 세부 계획 — ${plan.title}`,
+    `- **핵심 아이디어**: ${plan.coreIdeas2022} / ${plan.reconstructedCoreIdeas}`,
+    `- **핵심질문**:`,
     `  - [사실적] ${plan.essentialQuestions.factual}`,
     `  - [개념적] ${plan.essentialQuestions.conceptual}`,
     `  - [토론적] ${plan.essentialQuestions.debatable}`,
-    `- **성취기준**:`,
+    `- **교육과정 성취기준**:`,
     ...matchedStandards.map((s) => `  - ${s.code} ${s.text}`),
     `- **학습 내용 요소**:`,
     `  - [지식·이해] ${plan.contentElements.knowledge}`,
     `  - [과정·기능] ${plan.contentElements.process}`,
     `  - [가치·태도] ${plan.contentElements.attitude}`,
-    `- **수행과제**: ${plan.taskDescription}`,
+    `- **수행과제 흐름/단계**: ${plan.taskDescription}`,
     `${plan.taskSteps}`,
+    `- **AI 활용**:`,
+    `  - 허용: ${aiAllowed}`,
+    `  - 금지: ${aiProhibited}`,
     '',
-    `## 2. 채점 기준표 (총 ${totalPoints}점)`,
-    '| 평가 요소(배점) | 매우 높음 | 높음 | 보통 | 낮음 |',
-    '|---|---|---|---|---|',
-    ...plan.rubric.map(
-      (r) =>
-        `| ${r.element} (${r.points}점) | ${r.veryHigh.replace(/\n/g, ' ')} | ${r.high.replace(/\n/g, ' ')} | ${r.medium.replace(/\n/g, ' ')} | ${r.low.replace(/\n/g, ' ')} |`
-    ),
+    `## 3. 채점 기준표 (총 ${totalPoints}점)`,
+    '| 평가 요소 (배점) | 점수 | 채점 기준 |',
+    '|---|---:|---|',
+    ...plan.rubric.flatMap((r) => {
+      const scores =
+        r.levelScores && r.levelScores.length === 4
+          ? r.levelScores
+          : computeDefaultLevelScores(r.points);
+      return [
+        `| ${r.element} (${r.points}) | ${scores[0]} | ${r.veryHigh.replace(/\n/g, ' ')} |`,
+        `| ↑ | ${scores[1]} | ${r.high.replace(/\n/g, ' ')} |`,
+        `| ↑ | ${scores[2]} | ${r.medium.replace(/\n/g, ' ')} |`,
+        `| ↑ | ${scores[3]} | ${r.low.replace(/\n/g, ' ')} |`,
+      ];
+    }),
     '',
-    '## 3. 차시별 교수·학습-평가 연계 계획',
-    '| 차시 | 평가 유형 및 수업 방법 | 수업·평가 연계 주안점 |',
-    '|---|---|---|',
-    ...plan.lessonPlans.map(
-      (l) =>
-        `| ${l.session} | ${l.methods.replace(/\n/g, ' ')} | ${l.focus.replace(/\n/g, ' ')} |`
-    ),
+    '## 4. 유의 사항(결시자와 학적변동자 처리 기준 포함)',
+    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(plan.title),
   ];
 
   return lines.join('\n');

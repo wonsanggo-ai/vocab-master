@@ -23,10 +23,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  buildDefaultAbsenteeNotes,
+  buildDefaultAssessmentPurpose,
+  computeDefaultLevelScores,
   CURRICULUM_EXAMPLES,
   CURRICULUM_SUBJECTS,
   DAEGU_ASSESSMENT_PRINCIPLES,
   DAEGU_COMPETENCIES,
+  DEFAULT_AI_USAGE_POLICY,
   DOMAIN_LABELS,
   FORMAT_LABELS,
   getGeneralRubricPreset,
@@ -42,8 +46,8 @@ import type {
   VocabDeck,
 } from '../types';
 import {
-  buildAssessmentHtmlDocument,
   buildAssessmentMarkdown,
+  buildOfficialEvalPlanHtmlDocument,
   fetchAvailableGeminiModels,
   GEMINI_API_KEY_STORAGE,
   GEMINI_MODEL_STORAGE,
@@ -77,14 +81,28 @@ function loadSavedPlans(): AssessmentDesignPlan[] {
 
 function createInitialPlan(orgName: string): AssessmentDesignPlan {
   const ex = CURRICULUM_EXAMPLES[0];
+  const subj = CURRICULUM_SUBJECTS[ex.plan.subjectId];
   return {
     ...ex.plan,
     id: `plan-${Date.now()}`,
     updatedAt: new Date().toISOString(),
     schoolName: orgName || ex.plan.schoolName,
+    academicYearSemester: '2026학년도 1학기',
+    credits: ex.plan.schoolLevel === 'high' ? '3' : '3~4',
+    achievementScale: '5단계',
+    targetClasses: `${ex.plan.grade} 전체`,
+    teacherName: '',
+    reflectionRatio: '50%',
+    assessmentPeriod: '5월 3주',
+    assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subj.name),
+    aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
+    absenteeAndNotes: buildDefaultAbsenteeNotes(ex.plan.title),
     essentialQuestions: { ...ex.plan.essentialQuestions },
     contentElements: { ...ex.plan.contentElements },
-    rubric: ex.plan.rubric.map((r) => ({ ...r })),
+    rubric: ex.plan.rubric.map((r) => ({
+      ...r,
+      levelScores: r.levelScores || computeDefaultLevelScores(r.points),
+    })),
     lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l })),
   };
 }
@@ -277,16 +295,31 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   };
 
   const handleLoadExample = (ex: CurriculumExampleTemplate) => {
-    setPlan({
+    const subj = CURRICULUM_SUBJECTS[ex.plan.subjectId];
+    setPlan((prev) => ({
       ...ex.plan,
       id: `plan-${Date.now()}`,
       updatedAt: new Date().toISOString(),
       schoolName: settings.orgName || ex.plan.schoolName,
+      academicYearSemester: prev.academicYearSemester || '2026학년도 1학기',
+      credits: ex.plan.schoolLevel === 'high' ? '3' : '3~4',
+      achievementScale: prev.achievementScale || '5단계',
+      targetClasses: `${ex.plan.grade} 전체`,
+      teacherName: prev.teacherName || '',
+      reflectionRatio: prev.reflectionRatio || '50%',
+      assessmentPeriod: prev.assessmentPeriod || '5월 3주',
+      assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subj.name),
+      aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
+      absenteeAndNotes: buildDefaultAbsenteeNotes(ex.plan.title),
       essentialQuestions: { ...ex.plan.essentialQuestions },
       contentElements: { ...ex.plan.contentElements },
-      rubric: ex.plan.rubric.map((r) => ({ ...r, id: `${r.id}-${Date.now()}` })),
+      rubric: ex.plan.rubric.map((r) => ({
+        ...r,
+        id: `${r.id}-${Date.now()}`,
+        levelScores: r.levelScores || computeDefaultLevelScores(r.points),
+      })),
       lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l, id: `${l.id}-${Date.now()}` })),
-    });
+    }));
     setTopicInput(ex.plan.title);
     showToast(`[${ex.label}] PDF 공식 예시를 불러왔습니다.`, 'success');
   };
@@ -346,6 +379,13 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
         id: prev.id,
         updatedAt: new Date().toISOString(),
         linkedDeckId: prev.linkedDeckId,
+        academicYearSemester: prev.academicYearSemester || '2026학년도 1학기',
+        credits: prev.credits || (prev.schoolLevel === 'high' ? '3' : '3~4'),
+        achievementScale: prev.achievementScale || '5단계',
+        targetClasses: prev.targetClasses || `${prev.grade} 전체`,
+        teacherName: prev.teacherName || '',
+        reflectionRatio: prev.reflectionRatio || '50%',
+        assessmentPeriod: prev.assessmentPeriod || '5월 3주',
         rubric:
           generated.rubric.length > 0
             ? generated.rubric
@@ -403,16 +443,32 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   };
 
   const handleDownloadHtml = () => {
-    const html = buildAssessmentHtmlDocument(plan);
+    const html = buildOfficialEvalPlanHtmlDocument(plan);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeTitle = (plan.title || '평가설계서').replace(/[\\/:*?"<>|]/g, '_');
-    a.download = `${safeTitle}_${subject.name}.html`;
+    const safeTitle = (plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeTitle}_${subject.name}_평가계획서.html`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('평가 설계서(.html) 파일을 다운로드했습니다. 한글/워드나 브라우저에서 바로 열 수 있습니다.', 'success');
+    showToast(
+      '공식 평가 운영 계획 서식(.html)을 다운로드했습니다. 브라우저 인쇄(PDF) 또는 한글(HWP)에서 바로 열 수 있습니다.',
+      'success'
+    );
+  };
+
+  const handlePrintOfficialForm = () => {
+    const html = buildOfficialEvalPlanHtmlDocument(plan);
+    const win = window.open('', '_blank', 'width=960,height=1000');
+    if (!win) {
+      handleDownloadHtml();
+      showToast('팝업이 차단되어 서식 파일(.html)로 다운로드했습니다.', 'warning');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   };
 
   const handleAddRubricRow = () => {
@@ -424,6 +480,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
           id: `rub-${Date.now()}`,
           element: '새 평가 요소',
           points: 20,
+          levelScores: computeDefaultLevelScores(20),
           veryHigh: '과제 수행을 위해 해당 요소를 정확하게 활용한다.',
           high: '과제 수행을 위해 해당 요소를 대체로 정확하게 활용한다.',
           medium: '과제 수행을 위해 해당 요소를 부분적으로 활용한다.',
@@ -1129,41 +1186,83 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#005596] text-[#005596] bg-sky-50 hover:bg-sky-100 text-xs font-bold"
             >
               <Download className="w-3.5 h-3.5" />
-              문서 다운로드
+              평가 서식 다운로드
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+              onClick={handlePrintOfficialForm}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#005596] text-white hover:bg-[#00447a] text-xs font-bold"
             >
               <Printer className="w-3.5 h-3.5" />
-              인쇄/PDF
+              공식 서식 인쇄/PDF
             </button>
           </div>
         </div>
 
-        {/* Basic Meta Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Basic Meta Grid (HWPX 기본 정보 & 평가 개요 연동) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">학년도 / 학기</label>
+            <input
+              type="text"
+              value={plan.academicYearSemester ?? '2026학년도 1학기'}
+              onChange={(e) =>
+                setPlan((prev) => ({ ...prev, academicYearSemester: e.target.value }))
+              }
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+            />
+          </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-500 mb-1">학교명</label>
             <input
               type="text"
               value={plan.schoolName}
               onChange={(e) => setPlan((prev) => ({ ...prev, schoolName: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">대상 학년</label>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">학년</label>
             <input
               type="text"
               value={plan.grade}
               onChange={(e) => setPlan((prev) => ({ ...prev, grade: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">수행평가명</label>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">학점(시수)</label>
+            <input
+              type="text"
+              value={plan.credits ?? (plan.schoolLevel === 'high' ? '3' : '3~4')}
+              onChange={(e) => setPlan((prev) => ({ ...prev, credits: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">성취도</label>
+            <input
+              type="text"
+              value={plan.achievementScale ?? '5단계'}
+              onChange={(e) => setPlan((prev) => ({ ...prev, achievementScale: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">지도교사</label>
+            <input
+              type="text"
+              value={plan.teacherName ?? ''}
+              onChange={(e) => setPlan((prev) => ({ ...prev, teacherName: e.target.value }))}
+              placeholder="예: 고원상"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">수행평가 영역명</label>
             <input
               type="text"
               value={plan.title}
@@ -1172,13 +1271,47 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">단원명</label>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">관련 대단원</label>
             <input
               type="text"
               value={plan.unitName}
               onChange={(e) => setPlan((prev) => ({ ...prev, unitName: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
             />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+              기준학급(수업 요일)
+            </label>
+            <input
+              type="text"
+              value={plan.targetClasses ?? `${plan.grade} 전체`}
+              onChange={(e) => setPlan((prev) => ({ ...prev, targetClasses: e.target.value }))}
+              placeholder="예: 1학년 전체 / 온라인공동(월, 토)"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 mb-1">반영 비율</label>
+              <input
+                type="text"
+                value={plan.reflectionRatio ?? '50%'}
+                onChange={(e) => setPlan((prev) => ({ ...prev, reflectionRatio: e.target.value }))}
+                placeholder="50%"
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 mb-1">평가 시기</label>
+              <input
+                type="text"
+                value={plan.assessmentPeriod ?? '5월 3주'}
+                onChange={(e) => setPlan((prev) => ({ ...prev, assessmentPeriod: e.target.value }))}
+                placeholder="4월 3주"
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
+              />
+            </div>
           </div>
         </div>
 
@@ -1340,7 +1473,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                단계별 수행 절차
+                수행과제 흐름 / 단계
               </label>
               <textarea
                 rows={4}
@@ -1348,6 +1481,54 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 onChange={(e) => setPlan((prev) => ({ ...prev, taskSteps: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
               />
+            </div>
+          </div>
+
+          {/* AI Usage Policy (HWPX 수행평가 세부 계획 AI 활용 행) */}
+          <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 p-4 space-y-2.5">
+            <div className="text-xs font-extrabold text-[#1B365D]">
+              AI 활용 기준 (공식 평가 계획서 'AI 활용' 항목)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-emerald-700 mb-1">
+                  허용 범위
+                </label>
+                <textarea
+                  rows={2}
+                  value={plan.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed}
+                  onChange={(e) =>
+                    setPlan((prev) => ({
+                      ...prev,
+                      aiUsagePolicy: {
+                        allowed: e.target.value,
+                        prohibited:
+                          prev.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited,
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-rose-700 mb-1">
+                  금지 범위
+                </label>
+                <textarea
+                  rows={2}
+                  value={plan.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited}
+                  onChange={(e) =>
+                    setPlan((prev) => ({
+                      ...prev,
+                      aiUsagePolicy: {
+                        allowed: prev.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed,
+                        prohibited: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1428,7 +1609,13 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                               setPlan((prev) => ({
                                 ...prev,
                                 rubric: prev.rubric.map((r, i) =>
-                                  i === idx ? { ...r, points: val } : r
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        points: val,
+                                        levelScores: computeDefaultLevelScores(val),
+                                      }
+                                    : r
                                 ),
                               }));
                             }}
@@ -1453,27 +1640,61 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                         )}
                       </div>
                     </td>
-                    {(['veryHigh', 'high', 'medium', 'low'] as const).map((levelKey, colIdx) => (
-                      <td
-                        key={levelKey}
-                        className={`p-2 ${colIdx < 3 ? 'border-r border-slate-200' : ''}`}
-                      >
-                        <textarea
-                          rows={4}
-                          value={row[levelKey]}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setPlan((prev) => ({
-                              ...prev,
-                              rubric: prev.rubric.map((r, i) =>
-                                i === idx ? { ...r, [levelKey]: val } : r
-                              ),
-                            }));
-                          }}
-                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs leading-relaxed resize-y"
-                        />
-                      </td>
-                    ))}
+                    {(['veryHigh', 'high', 'medium', 'low'] as const).map((levelKey, colIdx) => {
+                      const scores =
+                        row.levelScores && row.levelScores.length === 4
+                          ? row.levelScores
+                          : computeDefaultLevelScores(row.points);
+                      return (
+                        <td
+                          key={levelKey}
+                          className={`p-2 ${colIdx < 3 ? 'border-r border-slate-200' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <span className="text-[10px] font-bold text-slate-400">배점</span>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={scores[colIdx]}
+                                onChange={(e) => {
+                                  const nextVal = Number(e.target.value) || 0;
+                                  setPlan((prev) => ({
+                                    ...prev,
+                                    rubric: prev.rubric.map((r, i) => {
+                                      if (i !== idx) return r;
+                                      const base =
+                                        r.levelScores && r.levelScores.length === 4
+                                          ? ([...r.levelScores] as [number, number, number, number])
+                                          : computeDefaultLevelScores(r.points);
+                                      base[colIdx] = nextVal;
+                                      return { ...r, levelScores: base };
+                                    }),
+                                  }));
+                                }}
+                                className="w-12 px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-extrabold text-[#1B365D] text-center"
+                              />
+                              <span className="text-[10px] text-slate-500">점</span>
+                            </div>
+                          </div>
+                          <textarea
+                            rows={4}
+                            value={row[levelKey]}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPlan((prev) => ({
+                                ...prev,
+                                rubric: prev.rubric.map((r, i) =>
+                                  i === idx ? { ...r, [levelKey]: val } : r
+                                ),
+                              }));
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs leading-relaxed resize-y"
+                          />
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -1580,6 +1801,60 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Section D: Official Plan Purpose/Policy & Absentee Notes (HWPX 1·5번 항목) */}
+        <div className="space-y-3 pt-2 border-t border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
+              라. 평가 목적·방향·방침 및 유의 사항 (공식 평가 계획서 1·5번 항목)
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                setPlan((prev) => ({
+                  ...prev,
+                  assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subject.name),
+                  absenteeAndNotes: buildDefaultAbsenteeNotes(prev.title),
+                }));
+                showToast('표준 평가 방침과 결시자·유의 사항 문구로 초기화했습니다.', 'info');
+              }}
+              className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              표준 문구 적용
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                1. 평가 목적 및 평가 방향, 평가 방침
+              </label>
+              <textarea
+                rows={7}
+                value={
+                  plan.assessmentPurposeAndPolicy ?? buildDefaultAssessmentPurpose(subject.name)
+                }
+                onChange={(e) =>
+                  setPlan((prev) => ({ ...prev, assessmentPurposeAndPolicy: e.target.value }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                5. 유의 사항 (결시자·전편입생·장애학생·학업윤리 처리 기준)
+              </label>
+              <textarea
+                rows={7}
+                value={plan.absenteeAndNotes ?? buildDefaultAbsenteeNotes(plan.title)}
+                onChange={(e) =>
+                  setPlan((prev) => ({ ...prev, absenteeAndNotes: e.target.value }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
           </div>
         </div>
       </section>

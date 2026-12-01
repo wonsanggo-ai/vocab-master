@@ -251,6 +251,49 @@ export const CURRICULUM_SUBJECTS: Record<CurriculumSubjectId, CurriculumSubjectM
   },
 };
 
+export function computeDefaultLevelScores(points: number): [number, number, number, number] {
+  const max = Math.max(4, Math.round(points));
+  const l1 = max;
+  const l2 = Math.max(3, Math.round(max * 0.75));
+  const l3 = Math.max(2, Math.round(max * 0.5));
+  const l4 = Math.max(1, Math.round(max * 0.25));
+  return [l1, l2, l3, l4];
+}
+
+export const DEFAULT_AI_USAGE_POLICY = {
+  allowed: '어휘 선택을 위한 유의어 사전 활용, 작성 문장의 문법·철자 및 구두점 교정',
+  prohibited: 'AI를 활용한 전체 본문/발표 원고 자동 생성, 타인 아이디어 및 구조의 무단 복제',
+};
+
+export function buildDefaultAssessmentPurpose(subjectName: string): string {
+  return [
+    `가. ${subjectName} 과목의 성취기준과 핵심 아이디어를 바탕으로, 실제 상황과 유사한 맥락에서 영어를 이해하고 표현하는 능력을 종합적으로 평가한다.`,
+    '나. 단순한 지식 습득과 암기 위주의 평가를 지양하고, 목적과 대상·맥락에 적합한 텍스트(글·말·디지털 콘텐츠)를 기획하고 표현하는 능력을 종합적으로 평가한다.',
+    '다. 학습 과정과 결과에 대한 종합적인 평가를 통해 학생 스스로 자신의 언어적 성취와 사고 과정을 성찰할 수 있는 기회를 제공한다.',
+    '라. 핵심 질문을 바탕으로 비판적·창의적 사고력을 발휘하여 문제를 해결하는 과정을 평가에 반영한다.',
+    '마. 평가 계획에 명시된 방법과 절차를 엄격히 준수하며, 수업 시간 중 학습할 기회를 충분히 제공한 내용과 기능에 대해서만 평가를 실시한다.',
+    '바. 평가 전 과정에서 타인의 저작물 도용이나 부정행위를 엄격히 금지하며, AI 도구는 교사가 안내한 허용 범위(문법 점검 등) 내에서만 활용하도록 지속적으로 지도한다.',
+    '사. 학습 속도가 느린 학생이 소외되지 않도록 평가 과제의 수준을 다양화하고 주제 선택권을 부여하는 등 모든 학생이 역량을 발휘할 수 있는 환경을 제공한다.',
+  ].join('\n');
+}
+
+export function buildDefaultAbsenteeNotes(taskTitle: string): string {
+  const title = taskTitle.trim() || '수행평가 영역';
+  return [
+    '가. 수행평가 영역별 결시생 및 전·편입생 성적은 다음에 따라 처리한다.',
+    `1) ${title}`,
+    '  가) 결시생: 추가 응시 기회를 제공하여 점수를 산출함. 장기 결석 등으로 인해 수행평가에 참여하지 않을 경우, 관련 평가요소 최하점의 40%를 부여함.',
+    '  나) 전·편입생: 추가 응시 기회를 제공하여 점수를 산출함. 수행평가에 참여하지 않을 경우, 관련 평가요소 최하점의 40%를 부여함. (단, 원적교에서 실시한 수행평가가 있는 전입생의 경우 본교의 수행평가 영역과 일치하거나 유사할 경우 그대로 인정할 수 있음.)',
+    '나. 건강장애로 인한 병원학교 및 원격수업 등으로 수행평가에 참여하기 어려운 경우에는 동일 과제나 대체 과제를 제시(이메일 또는 우편송부 등)한다. 미제출 시 영역별 최하점의 40%를 부여한다.',
+    '다. 지체장애, 감각장애(시각, 청각) 학생의 수행평가는 평가의 본래 목적을 해치지 않는 범위 내에서 장애 특성에 맞게 조정하여 개별 수행 과제를 부여한다. 과제의 제시 형태 및 반응 형태, 평가 시간, 평가 환경 등을 조정하여 학생이 장애로 인한 불이익을 당하지 않도록 한다.',
+    '라. 수행평가의 전 과정에서 학업윤리를 준수하고, 다음 사항은 부정행위로 처리한다.',
+    '  1) 표절 및 AI 도구 부정 사용',
+    '  2) 공모 및 담합',
+    '  3) 자신의 작품 재사용',
+    '마. 위 조항을 적용하기 어려운 경우에는 학업성적관리규정에 준하거나 학업성적관리위원회 심의를 거쳐 결정한다.',
+  ].join('\n');
+}
+
 export function getGeneralRubricPreset(
   format: AssessmentFormat,
   schoolLevel: SchoolLevel
@@ -261,6 +304,7 @@ export function getGeneralRubricPreset(
         id: 'rub-oral-1',
         element: '내용 및 구성',
         points: 40,
+        levelScores: [40, 30, 20, 10],
         veryHigh:
           '과제가 효과적으로 수행됨. 모든 내용이 주제와 관련이 있으며 충분한 세부사항을 제시하고, 내용을 일관되게 분명하고 논리적으로 제시하여 전달이 잘 됨.',
         high: '과제가 대체로 효과적으로 수행됨. 내용이 대체로 주제와 관련이 있으며 세부사항을 비교적 충분히 제시하고, 내용을 비교적 분명하고 논리적으로 제시함.',
@@ -271,7 +315,8 @@ export function getGeneralRubricPreset(
       {
         id: 'rub-oral-2',
         element: '언어 사용 (어휘·문법·발음·억양)',
-        points: 35,
+        points: 30,
+        levelScores: [30, 23, 15, 7],
         veryHigh:
           '언어를 상당히 정확하고 매우 효과적으로 사용함. 다양한 어휘와 문법 구조를 일관되게 적절히 사용하여 의사소통에 방해가 거의 없고, 발음과 억양이 자연스러움.',
         high: '언어를 대체로 정확하고 효과적으로 사용함. 비교적 다양한 어휘와 문법 구조를 대체로 적절히 사용하며 일부 문법 오류가 있으나 의사소통에 방해가 크지 않고 발음·억양이 이해하기 쉬움.',
@@ -282,7 +327,8 @@ export function getGeneralRubricPreset(
       {
         id: 'rub-oral-3',
         element: '상호작용 능력',
-        points: 25,
+        points: 30,
+        levelScores: [30, 23, 15, 7],
         veryHigh:
           '내용 전달이나 상호작용이 일관되게 효과적으로 이루어짐. 청중·상대방에 적절하게 반응하며 상호작용을 능동적으로 이끌고, 상황과 목적에 적합한 자세·표현·태도를 보임.',
         high: '내용 전달이나 상호작용이 대체로 효과적으로 이루어짐. 청중·상대방의 질문이나 반응에 비교적 적절하게 응대하며 상황과 목적에 대체로 적합한 태도를 유지함.',
@@ -299,6 +345,7 @@ export function getGeneralRubricPreset(
       id: 'rub-writ-1',
       element: '내용 및 구성',
       points: 40,
+      levelScores: [40, 30, 20, 10],
       veryHigh:
         '과제가 효과적으로 수행됨. 모든 내용이 주제와 관련이 있으며 충분한 세부 사항을 제시하고, 내용을 일관되게 분명하고 논리적으로 조직하여 전달이 잘 됨.',
       high: '과제가 대체로 수행됨. 내용이 대체로 주제와 관련이 있으며 세부 사항을 비교적 충분히 제시하고, 내용을 비교적 분명하고 논리적으로 제시함.',
@@ -309,7 +356,8 @@ export function getGeneralRubricPreset(
     {
       id: 'rub-writ-2',
       element: '언어 사용 (어휘·문법·표기법)',
-      points: 35,
+      points: 30,
+      levelScores: [30, 23, 15, 7],
       veryHigh:
         '언어를 상당히 정확하고 매우 효과적으로 사용함. 다양한 어휘와 문법 구조를 일관되게 적절히 활용하고 문법·표기법(문단 형식, 문장부호, 대소문자)을 정확하게 사용하여 의사소통에 방해가 거의 없음.',
       high: '언어를 대체로 정확하고 효과적으로 사용함. 비교적 다양한 어휘와 문법 구조를 대체로 적절히 사용하며 일부 오류가 있으나 의사소통에 방해가 크게 되지 않음.',
@@ -320,7 +368,8 @@ export function getGeneralRubricPreset(
     {
       id: 'rub-writ-3',
       element: schoolLevel === 'high' ? '의사소통에 대한 개념적 이해' : '의사소통 맥락에 대한 이해',
-      points: 25,
+      points: 30,
+      levelScores: [30, 23, 15, 7],
       veryHigh:
         '글쓰기의 상황 및 목적에 대한 이해가 충분히 입증됨. 상황과 목적에 가장 적합한 글의 갈래(text type)를 선정하고 과제가 요구하는 형식·격식·어조를 일관되게 사용함.',
       high: '글쓰기의 상황 및 목적에 대한 이해가 대체로 입증됨. 상황과 목적에 적합한 갈래를 선정하고 과제가 요구하는 형식·격식·어조를 대체로 적절히 사용함.',

@@ -94,6 +94,7 @@ export interface RubricCriterion {
   id: string;
   element: string;
   points: number;
+  levelScores?: [number, number, number, number];
   veryHigh: string;
   high: string;
   medium: string;
@@ -114,6 +115,19 @@ export interface AssessmentDesignPlan {
   subjectId: CurriculumSubjectId;
   schoolName: string;
   grade: string;
+  academicYearSemester?: string;
+  credits?: string;
+  achievementScale?: string;
+  targetClasses?: string;
+  teacherName?: string;
+  reflectionRatio?: string;
+  assessmentPeriod?: string;
+  assessmentPurposeAndPolicy?: string;
+  aiUsagePolicy?: {
+    allowed: string;
+    prohibited: string;
+  };
+  absenteeAndNotes?: string;
   domain: LanguageDomain;
   format: AssessmentFormat;
   title: string;
