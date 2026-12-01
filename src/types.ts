@@ -108,6 +108,37 @@ export interface LessonPlanRow {
   focus: string;
 }
 
+export interface PerformanceTaskSection {
+  enabled: boolean;
+  format: AssessmentFormat;
+  domain: LanguageDomain;
+  title: string;
+  unitName: string;
+  reflectionRatio: string;
+  assessmentPeriod: string;
+  tieBreakerRank?: string;
+  achievementCodes: string[];
+  coreIdeas2022: string;
+  reconstructedCoreIdeas: string;
+  essentialQuestions: {
+    factual: string;
+    conceptual: string;
+    debatable: string;
+  };
+  contentElements: {
+    knowledge: string;
+    process: string;
+    attitude: string;
+  };
+  taskDescription: string;
+  taskSteps: string;
+  aiUsagePolicy: {
+    allowed: string;
+    prohibited: string;
+  };
+  rubric: RubricCriterion[];
+}
+
 export interface AssessmentDesignPlan {
   id: string;
   updatedAt: string;
@@ -153,6 +184,8 @@ export interface AssessmentDesignPlan {
   rubric: RubricCriterion[];
   lessonPlans: LessonPlanRow[];
   linkedDeckId?: string;
+  writtenTask?: PerformanceTaskSection;
+  oralTask?: PerformanceTaskSection;
 }
 
 export interface ParsedWordRow {

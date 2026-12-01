@@ -6,7 +6,7 @@ import {
   CURRICULUM_SUBJECTS,
   DEFAULT_AI_USAGE_POLICY,
 } from '../data/curriculumData';
-import type { AssessmentDesignPlan } from '../types';
+import type { AssessmentDesignPlan, PerformanceTaskSection } from '../types';
 
 const HP_NS = 'http://www.hancom.co.kr/hwpml/2011/paragraph';
 
@@ -133,6 +133,173 @@ function replaceParagraphBlock(
   }
 }
 
+function parsePercentNumber(ratio: string | undefined): number {
+  const m = String(ratio || '').match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function getActiveTasksForExport(plan: AssessmentDesignPlan): PerformanceTaskSection[] {
+  const tasks: PerformanceTaskSection[] = [];
+  if (plan.writtenTask?.enabled) tasks.push(plan.writtenTask);
+  if (plan.oralTask?.enabled) tasks.push(plan.oralTask);
+  if (tasks.length > 0) return tasks;
+
+  // Fallback for legacy single-task plans
+  return [
+    {
+      enabled: true,
+      format: plan.format,
+      domain: plan.domain,
+      title: plan.title,
+      unitName: plan.unitName,
+      reflectionRatio: plan.reflectionRatio?.trim() || '50%',
+      assessmentPeriod: plan.assessmentPeriod?.trim() || '학기 중',
+      tieBreakerRank: '1순위',
+      achievementCodes: plan.achievementCodes,
+      coreIdeas2022: plan.coreIdeas2022,
+      reconstructedCoreIdeas: plan.reconstructedCoreIdeas,
+      essentialQuestions: plan.essentialQuestions,
+      contentElements: plan.contentElements,
+      taskDescription: plan.taskDescription,
+      taskSteps: plan.taskSteps,
+      aiUsagePolicy: {
+        allowed: plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed,
+        prohibited: plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited,
+      },
+      rubric: plan.rubric,
+    },
+  ];
+}
+
+function populateTaskDetailAndRubric(
+  doc: Document,
+  headingP: Element | null,
+  detailTbl: Element | null,
+  rubricTbl: Element | null,
+  labelPrefix: string,
+  task: PerformanceTaskSection,
+  subject: (typeof CURRICULUM_SUBJECTS)[keyof typeof CURRICULUM_SUBJECTS]
+): void {
+  const evalMethodLabel = task.format === 'written' ? '서답형(서논술형)' : '구술형';
+  if (headingP) {
+    setParagraphSingleLine(
+      doc,
+      headingP,
+      `${labelPrefix}. ${task.title} (${evalMethodLabel} · 반영비율 ${task.reflectionRatio || '25%'})`
+    );
+  }
+
+  const matchedStandards = subject.standards.filter((s) => task.achievementCodes.includes(s.code));
+  const aiAllowed = task.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
+  const aiProhibited = task.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+
+  if (detailTbl) {
+    const rows = getTableRows(detailTbl);
+    const coreIdeaCombined = [task.coreIdeas2022, task.reconstructedCoreIdeas]
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .join('\n');
+    const questionsCombined = [
+      task.essentialQuestions.factual ? `[사실적] ${task.essentialQuestions.factual}` : '',
+      task.essentialQuestions.conceptual ? `[개념적] ${task.essentialQuestions.conceptual}` : '',
+      task.essentialQuestions.debatable ? `[토론적] ${task.essentialQuestions.debatable}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const standardsText = matchedStandards.map((s) => `${s.code} ${s.text}`).join('\n');
+    const taskFlowCombined = [task.taskDescription, task.taskSteps]
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .join('\n');
+
+    if (rows[0]) setCellText(doc, getRowCells(rows[0])[1], coreIdeaCombined);
+    if (rows[1]) setCellText(doc, getRowCells(rows[1])[1], questionsCombined);
+    if (rows[2]) setCellText(doc, getRowCells(rows[2])[1], standardsText);
+    if (rows[4]) {
+      const c = getRowCells(rows[4]);
+      if (c[0]) setCellText(doc, c[0], task.contentElements.knowledge);
+      if (c[1]) setCellText(doc, c[1], task.contentElements.process);
+      if (c[2]) setCellText(doc, c[2], task.contentElements.attitude);
+    }
+    if (rows[5]) setCellText(doc, getRowCells(rows[5])[1], taskFlowCombined);
+    if (rows[6]) {
+      setCellText(doc, getRowCells(rows[6])[1], `허용: ${aiAllowed}\n금지: ${aiProhibited}`);
+    }
+    if (rows[7] && rows[8]) {
+      const nameCells = getRowCells(rows[7]);
+      const ptsCells = getRowCells(rows[8]);
+      const rub = task.rubric;
+      if (rub.length <= 3) {
+        for (let s = 0; s < 3; s++) {
+          const item = rub[s];
+          if (nameCells[s + 1]) setCellText(doc, nameCells[s + 1], item ? item.element : '-');
+          if (ptsCells[s]) setCellText(doc, ptsCells[s], item ? String(item.points) : '-');
+        }
+      } else {
+        if (nameCells[1]) setCellText(doc, nameCells[1], rub[0].element);
+        if (ptsCells[0]) setCellText(doc, ptsCells[0], String(rub[0].points));
+        if (nameCells[2]) setCellText(doc, nameCells[2], rub[1].element);
+        if (ptsCells[1]) setCellText(doc, ptsCells[1], String(rub[1].points));
+        const rest = rub.slice(2);
+        if (nameCells[3]) {
+          setCellText(doc, nameCells[3], rest.map((r) => r.element).join(' / '));
+        }
+        if (ptsCells[2]) {
+          setCellText(doc, ptsCells[2], rest.map((r) => String(r.points)).join(' / '));
+        }
+      }
+    }
+  }
+
+  if (rubricTbl && task.rubric.length > 0) {
+    const origRows = getTableRows(rubricTbl);
+    const blockTemplates = origRows.slice(1, 5).map((r) => r.cloneNode(true) as Element);
+
+    for (let i = 1; i < origRows.length; i++) {
+      rubricTbl.removeChild(origRows[i]);
+    }
+
+    task.rubric.forEach((criterion, idx) => {
+      const scores =
+        criterion.levelScores && criterion.levelScores.length === 4
+          ? criterion.levelScores
+          : computeDefaultLevelScores(criterion.points);
+      const descriptors = [
+        criterion.veryHigh,
+        criterion.high,
+        criterion.medium,
+        criterion.low,
+      ];
+      const baseRowAddr = 1 + idx * 4;
+
+      for (let offset = 0; offset < 4; offset++) {
+        const trClone = blockTemplates[offset].cloneNode(true) as Element;
+        const cells = getRowCells(trClone);
+
+        for (const tc of cells) {
+          const addr = directChildrenByLocalName(tc, 'cellAddr')[0];
+          if (addr) {
+            addr.setAttribute('rowAddr', String(baseRowAddr + offset));
+          }
+        }
+
+        if (offset === 0) {
+          if (cells[0]) setCellText(doc, cells[0], `${criterion.element}\n(${criterion.points})`);
+          if (cells[1]) setCellText(doc, cells[1], String(scores[0]));
+          if (cells[2]) setCellText(doc, cells[2], descriptors[0]);
+        } else {
+          if (cells[0]) setCellText(doc, cells[0], String(scores[offset]));
+          if (cells[1]) setCellText(doc, cells[1], descriptors[offset]);
+        }
+
+        rubricTbl.appendChild(trClone);
+      }
+    });
+
+    rubricTbl.setAttribute('rowCnt', String(1 + task.rubric.length * 4));
+  }
+}
+
 export async function buildOfficialEvalPlanHwpxBlob(
   plan: AssessmentDesignPlan
 ): Promise<Blob> {
@@ -160,25 +327,31 @@ export async function buildOfficialEvalPlanHwpxBlob(
   const topPs = directChildrenByLocalName(root, 'p');
 
   const subject = CURRICULUM_SUBJECTS[plan.subjectId];
-  const matchedStandards = subject.standards.filter((s) =>
-    plan.achievementCodes.includes(s.code)
+  const activeTasks = getActiveTasksForExport(plan);
+  const task1 = activeTasks[0];
+  const task2 = activeTasks[1] || null;
+
+  const task1Points = task1.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const task2Points = task2
+    ? task2.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0)
+    : 0;
+  const totalRatioNum = activeTasks.reduce(
+    (sum, t) => sum + parsePercentNumber(t.reflectionRatio),
+    0
   );
-  const totalPoints = plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const totalReflectionRatio =
+    totalRatioNum > 0 ? `${totalRatioNum}%` : plan.reflectionRatio?.trim() || '50%';
+
   const semester = plan.academicYearSemester?.trim() || '2026학년도 1학기';
   const credits = plan.credits?.trim() || (plan.schoolLevel === 'high' ? '3' : '3~4');
   const scale = plan.achievementScale?.trim() || '5단계';
   const targetClasses = plan.targetClasses?.trim() || `${plan.grade} 전체`;
   const teacherName = plan.teacherName?.trim() || '담당교사';
-  const reflectionRatio = plan.reflectionRatio?.trim() || '50%';
-  const assessmentPeriod = plan.assessmentPeriod?.trim() || '학기 중';
-  const evalMethodShort = plan.format === 'written' ? '서답형(서논술형)' : '구술형';
   const purposeText =
     plan.assessmentPurposeAndPolicy?.trim() || buildDefaultAssessmentPurpose(subject.name);
-  const aiAllowed = plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
-  const aiProhibited =
-    plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+  const combinedTitle = activeTasks.map((t) => t.title).join(', ');
   const absenteeText =
-    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(plan.title);
+    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(combinedTitle);
 
   // 1. P[00] Title Table
   const titleTbl = firstDescendantByLocalName(topPs[0], 'tbl');
@@ -202,62 +375,65 @@ export async function buildOfficialEvalPlanHwpxBlob(
     }
   }
 
-  // 3. P[15] Evaluation Overview Table (11x3)
+  // 3. P[15] Evaluation Overview Table (11x3 — Column 1: 논술형, Column 2: 구술형)
   const overviewTbl = firstDescendantByLocalName(topPs[15], 'tbl');
   if (overviewTbl) {
     const rows = getTableRows(overviewTbl);
+    const t1Method = task1.format === 'written' ? '서답형(서논술형)' : '구술형';
+    const t2Method = task2 ? (task2.format === 'written' ? '서답형(서논술형)' : '구술형') : '-';
+
     // R01: 반영 비율 전체
     if (rows[1]) {
       const c = getRowCells(rows[1]);
-      if (c[1]) setCellText(doc, c[1], reflectionRatio);
+      if (c[1]) setCellText(doc, c[1], totalReflectionRatio);
     }
     // R02: 횟수/영역
     if (rows[2]) {
       const c = getRowCells(rows[2]);
-      if (c[1]) setCellText(doc, c[1], plan.title);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], task1.title);
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.title : '-');
     }
     // R03: 평가 방법
     if (rows[3]) {
       const c = getRowCells(rows[3]);
-      if (c[1]) setCellText(doc, c[1], evalMethodShort);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], t1Method);
+      if (c[2]) setCellText(doc, c[2], t2Method);
     }
     // R04: 영역 만점
     if (rows[4]) {
       const c = getRowCells(rows[4]);
-      if (c[1]) setCellText(doc, c[1], `${totalPoints}점`);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], `${task1Points}점`);
+      if (c[2]) setCellText(doc, c[2], task2 ? `${task2Points}점` : '-');
     }
     // R05: 반영 비율
     if (rows[5]) {
       const c = getRowCells(rows[5]);
-      if (c[1]) setCellText(doc, c[1], reflectionRatio);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], task1.reflectionRatio || '25%');
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.reflectionRatio || '25%' : '-');
     }
     // R06: 교육과정 성취기준
     if (rows[6]) {
       const c = getRowCells(rows[6]);
-      if (c[1]) setCellText(doc, c[1], plan.achievementCodes.join('\n'));
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], task1.achievementCodes.join('\n'));
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.achievementCodes.join('\n') : '-');
     }
     // R07: 관련 대단원
     if (rows[7]) {
       const c = getRowCells(rows[7]);
-      if (c[1]) setCellText(doc, c[1], plan.unitName);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], task1.unitName);
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.unitName : '-');
     }
     // R08: 평가 시기
     if (rows[8]) {
       const c = getRowCells(rows[8]);
-      if (c[1]) setCellText(doc, c[1], assessmentPeriod);
-      if (c[2]) setCellText(doc, c[2], '-');
+      if (c[1]) setCellText(doc, c[1], task1.assessmentPeriod || '학기 중');
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.assessmentPeriod || '학기 중' : '-');
     }
     // R09: 동점자 처리기준 순위
     if (rows[9]) {
       const c = getRowCells(rows[9]);
-      if (c[1]) setCellText(doc, c[1], '·');
-      if (c[2]) setCellText(doc, c[2], '·');
+      if (c[1]) setCellText(doc, c[1], task1.tieBreakerRank || '1순위');
+      if (c[2]) setCellText(doc, c[2], task2 ? task2.tieBreakerRank || '2순위' : '·');
     }
   }
 
@@ -291,132 +467,45 @@ export async function buildOfficialEvalPlanHwpxBlob(
     );
   }
 
-  // 5. P[29] Task title heading "가. {title}"
-  if (topPs[29]) {
-    setParagraphSingleLine(doc, topPs[29], `가. ${plan.title}`);
+  // 5-7. Clone P[29], P[30], P[31] BEFORE mutating if we have a second task (구술형)
+  let task2HeadingClone: Element | null = null;
+  let task2DetailPClone: Element | null = null;
+  let task2RubricPClone: Element | null = null;
+  if (task2 && topPs[29] && topPs[30] && topPs[31]) {
+    task2HeadingClone = topPs[29].cloneNode(true) as Element;
+    task2DetailPClone = topPs[30].cloneNode(true) as Element;
+    task2RubricPClone = topPs[31].cloneNode(true) as Element;
+    task2HeadingClone.setAttribute('id', String(Math.floor(Math.random() * 2000000000)));
+    task2DetailPClone.setAttribute('id', String(Math.floor(Math.random() * 2000000000)));
+    task2RubricPClone.setAttribute('id', String(Math.floor(Math.random() * 2000000000)));
   }
 
-  // 6. P[30] Detailed Plan Table (9x7)
-  const detailTbl = firstDescendantByLocalName(topPs[30], 'tbl');
-  if (detailTbl) {
-    const rows = getTableRows(detailTbl);
-    const coreIdeaCombined = [plan.coreIdeas2022, plan.reconstructedCoreIdeas]
-      .map((v) => v.trim())
-      .filter(Boolean)
-      .join('\n');
-    const questionsCombined = [
-      plan.essentialQuestions.factual ? `[사실적] ${plan.essentialQuestions.factual}` : '',
-      plan.essentialQuestions.conceptual ? `[개념적] ${plan.essentialQuestions.conceptual}` : '',
-      plan.essentialQuestions.debatable ? `[토론적] ${plan.essentialQuestions.debatable}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-    const standardsText = matchedStandards.map((s) => `${s.code} ${s.text}`).join('\n');
-    const taskFlowCombined = [plan.taskDescription, plan.taskSteps]
-      .map((v) => v.trim())
-      .filter(Boolean)
-      .join('\n');
+  // Populate Task 1 (가.)
+  populateTaskDetailAndRubric(
+    doc,
+    topPs[29] || null,
+    topPs[30] ? firstDescendantByLocalName(topPs[30], 'tbl') : null,
+    topPs[31] ? firstDescendantByLocalName(topPs[31], 'tbl') : null,
+    '가',
+    task1,
+    subject
+  );
 
-    // R00: 핵심 아이디어
-    if (rows[0]) setCellText(doc, getRowCells(rows[0])[1], coreIdeaCombined);
-    // R01: 핵심질문
-    if (rows[1]) setCellText(doc, getRowCells(rows[1])[1], questionsCombined);
-    // R02: 교육과정 성취기준
-    if (rows[2]) setCellText(doc, getRowCells(rows[2])[1], standardsText);
-    // R04: 지식·이해 | 과정·기능 | 가치·태도
-    if (rows[4]) {
-      const c = getRowCells(rows[4]);
-      if (c[0]) setCellText(doc, c[0], plan.contentElements.knowledge);
-      if (c[1]) setCellText(doc, c[1], plan.contentElements.process);
-      if (c[2]) setCellText(doc, c[2], plan.contentElements.attitude);
-    }
-    // R05: 수행과제 흐름/단계
-    if (rows[5]) setCellText(doc, getRowCells(rows[5])[1], taskFlowCombined);
-    // R06: AI 활용
-    if (rows[6]) {
-      setCellText(doc, getRowCells(rows[6])[1], `허용: ${aiAllowed}\n금지: ${aiProhibited}`);
-    }
-    // R07 & R08: 평가요소별 배점 (3 slots in template grid)
-    if (rows[7] && rows[8]) {
-      const nameCells = getRowCells(rows[7]); // [0]=header, [1]=slot1, [2]=slot2, [3]=slot3
-      const ptsCells = getRowCells(rows[8]); // [0]=slot1, [1]=slot2, [2]=slot3
-      const rub = plan.rubric;
-      if (rub.length <= 3) {
-        for (let s = 0; s < 3; s++) {
-          const item = rub[s];
-          if (nameCells[s + 1]) setCellText(doc, nameCells[s + 1], item ? item.element : '-');
-          if (ptsCells[s]) setCellText(doc, ptsCells[s], item ? String(item.points) : '-');
-        }
-      } else {
-        // 4+ elements: put first 2 in slots 1-2, group remaining in slot 3
-        if (nameCells[1]) setCellText(doc, nameCells[1], rub[0].element);
-        if (ptsCells[0]) setCellText(doc, ptsCells[0], String(rub[0].points));
-        if (nameCells[2]) setCellText(doc, nameCells[2], rub[1].element);
-        if (ptsCells[1]) setCellText(doc, ptsCells[1], String(rub[1].points));
-        const rest = rub.slice(2);
-        if (nameCells[3]) {
-          setCellText(doc, nameCells[3], rest.map((r) => r.element).join(' / '));
-        }
-        if (ptsCells[2]) {
-          setCellText(doc, ptsCells[2], rest.map((r) => String(r.points)).join(' / '));
-        }
-      }
-    }
-  }
-
-  // 7. P[31] Rubric Table (dynamic 4-row blocks per criterion)
-  const rubricTbl = firstDescendantByLocalName(topPs[31], 'tbl');
-  if (rubricTbl && plan.rubric.length > 0) {
-    const origRows = getTableRows(rubricTbl);
-    // origRows[0] is header; origRows[1..4] is the 4-row block template
-    const blockTemplates = origRows.slice(1, 5).map((r) => r.cloneNode(true) as Element);
-
-    // Remove all existing data rows (origRows[1..])
-    for (let i = 1; i < origRows.length; i++) {
-      rubricTbl.removeChild(origRows[i]);
-    }
-
-    plan.rubric.forEach((criterion, idx) => {
-      const scores =
-        criterion.levelScores && criterion.levelScores.length === 4
-          ? criterion.levelScores
-          : computeDefaultLevelScores(criterion.points);
-      const descriptors = [
-        criterion.veryHigh,
-        criterion.high,
-        criterion.medium,
-        criterion.low,
-      ];
-      const baseRowAddr = 1 + idx * 4;
-
-      for (let offset = 0; offset < 4; offset++) {
-        const trClone = blockTemplates[offset].cloneNode(true) as Element;
-        const cells = getRowCells(trClone);
-
-        // Update cellAddr rowAddr for every cell in this row
-        for (const tc of cells) {
-          const addr = directChildrenByLocalName(tc, 'cellAddr')[0];
-          if (addr) {
-            addr.setAttribute('rowAddr', String(baseRowAddr + offset));
-          }
-        }
-
-        if (offset === 0) {
-          // 3 cells: [0]=element(points) rowSpan=4, [1]=score, [2]=descriptor
-          if (cells[0]) setCellText(doc, cells[0], `${criterion.element}\n(${criterion.points})`);
-          if (cells[1]) setCellText(doc, cells[1], String(scores[0]));
-          if (cells[2]) setCellText(doc, cells[2], descriptors[0]);
-        } else {
-          // 2 cells: [0]=score, [1]=descriptor
-          if (cells[0]) setCellText(doc, cells[0], String(scores[offset]));
-          if (cells[1]) setCellText(doc, cells[1], descriptors[offset]);
-        }
-
-        rubricTbl.appendChild(trClone);
-      }
-    });
-
-    rubricTbl.setAttribute('rowCnt', String(1 + plan.rubric.length * 4));
+  // Populate & Insert Task 2 (나.) right after P[31]
+  if (task2 && task2HeadingClone && task2DetailPClone && task2RubricPClone && topPs[31]) {
+    populateTaskDetailAndRubric(
+      doc,
+      task2HeadingClone,
+      firstDescendantByLocalName(task2DetailPClone, 'tbl'),
+      firstDescendantByLocalName(task2RubricPClone, 'tbl'),
+      '나',
+      task2,
+      subject
+    );
+    const insertBeforeNode = topPs[31].nextSibling;
+    root.insertBefore(task2HeadingClone, insertBeforeNode);
+    root.insertBefore(task2DetailPClone, insertBeforeNode);
+    root.insertBefore(task2RubricPClone, insertBeforeNode);
   }
 
   // 8. Replace Purpose/Policy block (P[04]..P[12], stopping before P[13])

@@ -13,6 +13,7 @@ import type {
   CurriculumSubjectId,
   LanguageDomain,
   LessonPlanRow,
+  PerformanceTaskSection,
   RubricCriterion,
   SchoolLevel,
 } from '../types';
@@ -500,47 +501,168 @@ function renderLinesAsParagraphs(text: string): string {
     .join('\n');
 }
 
+function parsePercentNumber(ratio: string | undefined): number {
+  const m = String(ratio || '').match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function getActiveTasksFromPlan(plan: AssessmentDesignPlan): PerformanceTaskSection[] {
+  const list: PerformanceTaskSection[] = [];
+  if (plan.writtenTask?.enabled) list.push(plan.writtenTask);
+  if (plan.oralTask?.enabled) list.push(plan.oralTask);
+  if (list.length > 0) return list;
+  return [
+    {
+      enabled: true,
+      format: plan.format,
+      domain: plan.domain,
+      title: plan.title,
+      unitName: plan.unitName,
+      reflectionRatio: plan.reflectionRatio?.trim() || '50%',
+      assessmentPeriod: plan.assessmentPeriod?.trim() || '학기 중(수업 연계)',
+      tieBreakerRank: '1순위',
+      achievementCodes: plan.achievementCodes,
+      coreIdeas2022: plan.coreIdeas2022,
+      reconstructedCoreIdeas: plan.reconstructedCoreIdeas,
+      essentialQuestions: plan.essentialQuestions,
+      contentElements: plan.contentElements,
+      taskDescription: plan.taskDescription,
+      taskSteps: plan.taskSteps,
+      aiUsagePolicy: {
+        allowed: plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed,
+        prohibited: plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited,
+      },
+      rubric: plan.rubric,
+    },
+  ];
+}
+
 export function buildOfficialEvalPlanHtmlDocument(plan: AssessmentDesignPlan): string {
   const subject = CURRICULUM_SUBJECTS[plan.subjectId];
-  const matchedStandards = subject.standards.filter((s) =>
-    plan.achievementCodes.includes(s.code)
-  );
-  const totalPoints = plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const activeTasks = getActiveTasksFromPlan(plan);
+  const totalRatioNum = activeTasks.reduce((s, t) => s + parsePercentNumber(t.reflectionRatio), 0);
+  const totalReflectionRatio =
+    totalRatioNum > 0 ? `${totalRatioNum}%` : plan.reflectionRatio?.trim() || '50%';
   const semester = plan.academicYearSemester?.trim() || '2026학년도 1학기';
   const credits = plan.credits?.trim() || (plan.schoolLevel === 'high' ? '3' : '3~4');
   const scale = plan.achievementScale?.trim() || '5단계';
   const targetClasses = plan.targetClasses?.trim() || `${plan.grade} 전체`;
   const teacherName = plan.teacherName?.trim() || '담당교사';
-  const reflectionRatio = plan.reflectionRatio?.trim() || '50%';
-  const assessmentPeriod = plan.assessmentPeriod?.trim() || '학기 중(수업 연계)';
-  const evalMethodShort = plan.format === 'written' ? '서답형(서논술형)' : '구술형';
   const purposeText =
     plan.assessmentPurposeAndPolicy?.trim() || buildDefaultAssessmentPurpose(subject.name);
-  const aiAllowed = plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
-  const aiProhibited =
-    plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+  const combinedTitle = activeTasks.map((t) => t.title).join(', ');
   const absenteeText =
-    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(plan.title);
+    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(combinedTitle);
 
-  const coreIdeaCombined = [plan.coreIdeas2022, plan.reconstructedCoreIdeas]
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .join('\n');
+  const taskLabels = ['가', '나', '다'];
+  const renderTaskDetailHtml = (task: PerformanceTaskSection, idx: number) => {
+    const matchedStandards = subject.standards.filter((s) => task.achievementCodes.includes(s.code));
+    const totalPoints = task.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+    const rubricCount = Math.max(1, task.rubric.length);
+    const aiAllowed = task.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
+    const aiProhibited = task.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+    const coreIdeaCombined = [task.coreIdeas2022, task.reconstructedCoreIdeas]
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .join('\n');
+    const questionsCombined = [
+      task.essentialQuestions.factual ? `[사실적] ${task.essentialQuestions.factual}` : '',
+      task.essentialQuestions.conceptual ? `[개념적] ${task.essentialQuestions.conceptual}` : '',
+      task.essentialQuestions.debatable ? `[토론적] ${task.essentialQuestions.debatable}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const taskFlowCombined = [task.taskDescription, task.taskSteps]
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .join('\n');
+    const methodLabel = task.format === 'written' ? '서답형(서논술형)' : '구술형';
 
-  const questionsCombined = [
-    plan.essentialQuestions.factual ? `[사실적] ${plan.essentialQuestions.factual}` : '',
-    plan.essentialQuestions.conceptual ? `[개념적] ${plan.essentialQuestions.conceptual}` : '',
-    plan.essentialQuestions.debatable ? `[토론적] ${plan.essentialQuestions.debatable}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const taskFlowCombined = [plan.taskDescription, plan.taskSteps]
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .join('\n');
-
-  const rubricCount = Math.max(1, plan.rubric.length);
+    return `
+    <h4 class="task-heading">${taskLabels[idx] || `${idx + 1}`}. ${escapeHtml(task.title)} (${escapeHtml(methodLabel)} · 반영비율 ${escapeHtml(task.reflectionRatio || '25%')})</h4>
+    <table>
+      <tr>
+        <th style="width:20%">핵심 아이디어</th>
+        <td colspan="3">${escapeHtml(coreIdeaCombined)}</td>
+      </tr>
+      <tr>
+        <th>핵심질문</th>
+        <td colspan="3">${escapeHtml(questionsCombined)}</td>
+      </tr>
+      <tr>
+        <th>교육과정<br/>성취기준</th>
+        <td colspan="3">${matchedStandards
+          .map((s) => `${escapeHtml(s.code)} ${escapeHtml(s.text)}`)
+          .join('<br/>')}</td>
+      </tr>
+      <tr>
+        <th rowspan="2">학습 내용 요소<br/>(지식, 기능, 태도)</th>
+        <th style="width:27%">지식‧이해</th>
+        <th style="width:27%">과정‧기능</th>
+        <th style="width:26%">가치‧태도</th>
+      </tr>
+      <tr>
+        <td>${escapeHtml(task.contentElements.knowledge)}</td>
+        <td>${escapeHtml(task.contentElements.process)}</td>
+        <td>${escapeHtml(task.contentElements.attitude)}</td>
+      </tr>
+      <tr>
+        <th>수행과제<br/>흐름/단계</th>
+        <td colspan="3">${escapeHtml(taskFlowCombined)}</td>
+      </tr>
+      <tr>
+        <th>AI 활용</th>
+        <td colspan="3">
+          <strong>허용:</strong> ${escapeHtml(aiAllowed)}<br/>
+          <strong>금지:</strong> ${escapeHtml(aiProhibited)}
+        </td>
+      </tr>
+    </table>
+    <table>
+      <tr>
+        <th rowspan="2" style="width:20%">평가요소별 배점<br/>(총 ${totalPoints}점)</th>
+        ${task.rubric
+          .map((r) => `<th style="width:${Math.floor(80 / rubricCount)}%">${escapeHtml(r.element)}</th>`)
+          .join('')}
+      </tr>
+      <tr>
+        ${task.rubric.map((r) => `<td class="center"><strong>${r.points}점</strong></td>`).join('')}
+      </tr>
+    </table>
+    <table class="rubric-tbl">
+      <tr>
+        <th style="width:20%">평가 요소<br/>(배점)</th>
+        <th style="width:10%">점수</th>
+        <th style="width:70%">채점 기준</th>
+      </tr>
+      ${task.rubric
+        .map((r) => {
+          const scores =
+            r.levelScores && r.levelScores.length === 4
+              ? r.levelScores
+              : computeDefaultLevelScores(r.points);
+          return `
+      <tr>
+        <td rowspan="4" class="elem-cell">${escapeHtml(r.element)}<br/>(${r.points})</td>
+        <td class="score-cell">${scores[0]}</td>
+        <td>${escapeHtml(r.veryHigh)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[1]}</td>
+        <td>${escapeHtml(r.high)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[2]}</td>
+        <td>${escapeHtml(r.medium)}</td>
+      </tr>
+      <tr>
+        <td class="score-cell">${scores[3]}</td>
+        <td>${escapeHtml(r.low)}</td>
+      </tr>`;
+        })
+        .join('')}
+    </table>`;
+  };
 
   return `<!DOCTYPE html>
 <html lang="ko">
@@ -737,44 +859,51 @@ export function buildOfficialEvalPlanHtmlDocument(plan: AssessmentDesignPlan): s
     <h3 class="sub-heading">2. 평가 개요</h3>
     <table>
       <tr>
-        <th style="width:24%">평가 유형</th>
-        <td class="center">수행평가</td>
+        <th style="width:22%">평가 유형</th>
+        <td class="center" colspan="${activeTasks.length}"><strong>수행평가 (총 반영비율 ${escapeHtml(totalReflectionRatio)})</strong></td>
       </tr>
       <tr>
         <th>횟수/영역</th>
-        <td class="center"><strong>${escapeHtml(plan.title)}</strong></td>
+        ${activeTasks.map((t) => `<td class="center"><strong>${escapeHtml(t.title)}</strong></td>`).join('')}
       </tr>
       <tr>
         <th>평가 방법</th>
-        <td class="center">${escapeHtml(evalMethodShort)} (${escapeHtml(DOMAIN_LABELS[plan.domain].label)})</td>
+        ${activeTasks
+          .map(
+            (t) =>
+              `<td class="center">${escapeHtml(t.format === 'written' ? '서답형(서논술형)' : '구술형')} (${escapeHtml(DOMAIN_LABELS[t.domain].label)})</td>`
+          )
+          .join('')}
       </tr>
       <tr>
         <th>영역 만점</th>
-        <td class="center">${totalPoints}점</td>
+        ${activeTasks
+          .map((t) => `<td class="center">${t.rubric.reduce((s, r) => s + (Number(r.points) || 0), 0)}점</td>`)
+          .join('')}
       </tr>
       <tr>
         <th>반영 비율</th>
-        <td class="center">${escapeHtml(reflectionRatio)}</td>
+        ${activeTasks.map((t) => `<td class="center"><strong>${escapeHtml(t.reflectionRatio || '25%')}</strong></td>`).join('')}
       </tr>
       <tr>
         <th>교육과정 성취기준</th>
-        <td class="center">${escapeHtml(plan.achievementCodes.join(', '))}</td>
+        ${activeTasks.map((t) => `<td class="center">${escapeHtml(t.achievementCodes.join(', '))}</td>`).join('')}
       </tr>
       <tr>
         <th>관련 대단원</th>
-        <td class="center">${escapeHtml(plan.unitName)}</td>
+        ${activeTasks.map((t) => `<td class="center">${escapeHtml(t.unitName)}</td>`).join('')}
       </tr>
       <tr>
         <th>평가 시기</th>
-        <td class="center">${escapeHtml(assessmentPeriod)}</td>
+        ${activeTasks.map((t) => `<td class="center">${escapeHtml(t.assessmentPeriod || '학기 중')}</td>`).join('')}
       </tr>
       <tr>
         <th>동점자 처리기준 순위</th>
-        <td class="center">·</td>
+        ${activeTasks.map((t, i) => `<td class="center">${escapeHtml(t.tieBreakerRank || `${i + 1}순위`)}</td>`).join('')}
       </tr>
       <tr>
         <th>분할점수 처리 방법</th>
-        <td class="center">성취수준별 추정분할점수 (또는 고정분할점수)</td>
+        <td class="center" colspan="${activeTasks.length}">성취수준별 추정분할점수 (또는 고정분할점수)</td>
       </tr>
     </table>
 
@@ -807,97 +936,7 @@ export function buildOfficialEvalPlanHtmlDocument(plan: AssessmentDesignPlan): s
 
     <!-- 4. 수행평가 세부 계획 -->
     <h3 class="sub-heading">4. 수행평가 세부 계획</h3>
-    <h4 class="task-heading">가. ${escapeHtml(plan.title)}</h4>
-
-    <table>
-      <tr>
-        <th style="width:20%">핵심 아이디어</th>
-        <td colspan="3">${escapeHtml(coreIdeaCombined)}</td>
-      </tr>
-      <tr>
-        <th>핵심질문</th>
-        <td colspan="3">${escapeHtml(questionsCombined)}</td>
-      </tr>
-      <tr>
-        <th>교육과정<br/>성취기준</th>
-        <td colspan="3">${matchedStandards
-          .map((s) => `${escapeHtml(s.code)} ${escapeHtml(s.text)}`)
-          .join('<br/>')}</td>
-      </tr>
-      <tr>
-        <th rowspan="2">학습 내용 요소<br/>(지식, 기능, 태도)</th>
-        <th style="width:27%">지식‧이해</th>
-        <th style="width:27%">과정‧기능</th>
-        <th style="width:26%">가치‧태도</th>
-      </tr>
-      <tr>
-        <td>${escapeHtml(plan.contentElements.knowledge)}</td>
-        <td>${escapeHtml(plan.contentElements.process)}</td>
-        <td>${escapeHtml(plan.contentElements.attitude)}</td>
-      </tr>
-      <tr>
-        <th>수행과제<br/>흐름/단계</th>
-        <td colspan="3">${escapeHtml(taskFlowCombined)}</td>
-      </tr>
-      <tr>
-        <th>AI 활용</th>
-        <td colspan="3">
-          <strong>허용:</strong> ${escapeHtml(aiAllowed)}<br/>
-          <strong>금지:</strong> ${escapeHtml(aiProhibited)}
-        </td>
-      </tr>
-    </table>
-
-    <!-- 평가요소별 배점 요약표 -->
-    <table>
-      <tr>
-        <th rowspan="2" style="width:20%">평가요소별 배점<br/>(총 ${totalPoints}점)</th>
-        ${plan.rubric
-          .map(
-            (r) =>
-              `<th style="width:${Math.floor(80 / rubricCount)}%">${escapeHtml(r.element)}</th>`
-          )
-          .join('')}
-      </tr>
-      <tr>
-        ${plan.rubric.map((r) => `<td class="center"><strong>${r.points}점</strong></td>`).join('')}
-      </tr>
-    </table>
-
-    <!-- 채점 기준표 (HWPX 세로형 3열 4단계 점수 서식) -->
-    <table class="rubric-tbl">
-      <tr>
-        <th style="width:20%">평가 요소<br/>(배점)</th>
-        <th style="width:10%">점수</th>
-        <th style="width:70%">채점 기준</th>
-      </tr>
-      ${plan.rubric
-        .map((r) => {
-          const scores =
-            r.levelScores && r.levelScores.length === 4
-              ? r.levelScores
-              : computeDefaultLevelScores(r.points);
-          return `
-      <tr>
-        <td rowspan="4" class="elem-cell">${escapeHtml(r.element)}<br/>(${r.points})</td>
-        <td class="score-cell">${scores[0]}</td>
-        <td>${escapeHtml(r.veryHigh)}</td>
-      </tr>
-      <tr>
-        <td class="score-cell">${scores[1]}</td>
-        <td>${escapeHtml(r.high)}</td>
-      </tr>
-      <tr>
-        <td class="score-cell">${scores[2]}</td>
-        <td>${escapeHtml(r.medium)}</td>
-      </tr>
-      <tr>
-        <td class="score-cell">${scores[3]}</td>
-        <td>${escapeHtml(r.low)}</td>
-      </tr>`;
-        })
-        .join('')}
-    </table>
+    ${activeTasks.map((t, idx) => renderTaskDetailHtml(t, idx)).join('\n')}
 
     <!-- 5. 유의 사항 -->
     <h3 class="sub-heading">5. 유의 사항(결시자와 학적변동자 처리 기준 포함)</h3>
@@ -915,61 +954,67 @@ export function buildAssessmentHtmlDocument(plan: AssessmentDesignPlan): string 
 
 export function buildAssessmentMarkdown(plan: AssessmentDesignPlan): string {
   const subject = CURRICULUM_SUBJECTS[plan.subjectId];
-  const matchedStandards = subject.standards.filter((s) =>
-    plan.achievementCodes.includes(s.code)
-  );
-  const totalPoints = plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+  const activeTasks = getActiveTasksFromPlan(plan);
+  const totalRatioNum = activeTasks.reduce((s, t) => s + parsePercentNumber(t.reflectionRatio), 0);
+  const totalReflectionRatio =
+    totalRatioNum > 0 ? `${totalRatioNum}%` : plan.reflectionRatio?.trim() || '50%';
   const semester = plan.academicYearSemester?.trim() || '2026학년도 1학기';
-  const aiAllowed = plan.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
-  const aiProhibited =
-    plan.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+
+  const taskSections = activeTasks.flatMap((task, idx) => {
+    const matchedStandards = subject.standards.filter((s) => task.achievementCodes.includes(s.code));
+    const totalPoints = task.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0);
+    const aiAllowed = task.aiUsagePolicy?.allowed?.trim() || DEFAULT_AI_USAGE_POLICY.allowed;
+    const aiProhibited = task.aiUsagePolicy?.prohibited?.trim() || DEFAULT_AI_USAGE_POLICY.prohibited;
+    const label = idx === 0 ? '가' : '나';
+    return [
+      `## ${idx + 2}. [${label}] ${task.title} (${FORMAT_LABELS[task.format].label} · 반영비율 ${task.reflectionRatio || '25%'})`,
+      `- **영역 / 대단원 / 시기**: ${DOMAIN_LABELS[task.domain].label} / ${task.unitName} / ${task.assessmentPeriod || '학기 중'}`,
+      `- **핵심 아이디어**: ${task.coreIdeas2022} / ${task.reconstructedCoreIdeas}`,
+      `- **핵심질문**:`,
+      `  - [사실적] ${task.essentialQuestions.factual}`,
+      `  - [개념적] ${task.essentialQuestions.conceptual}`,
+      `  - [토론적] ${task.essentialQuestions.debatable}`,
+      `- **교육과정 성취기준**:`,
+      ...matchedStandards.map((s) => `  - ${s.code} ${s.text}`),
+      `- **학습 내용 요소**:`,
+      `  - [지식·이해] ${task.contentElements.knowledge}`,
+      `  - [과정·기능] ${task.contentElements.process}`,
+      `  - [가치·태도] ${task.contentElements.attitude}`,
+      `- **수행과제 흐름/단계**: ${task.taskDescription}`,
+      `${task.taskSteps}`,
+      `- **AI 활용**: 허용(${aiAllowed}) / 금지(${aiProhibited})`,
+      '',
+      `### 채점 기준표 (총 ${totalPoints}점)`,
+      '| 평가 요소 (배점) | 점수 | 채점 기준 |',
+      '|---|---:|---|',
+      ...task.rubric.flatMap((r) => {
+        const scores =
+          r.levelScores && r.levelScores.length === 4
+            ? r.levelScores
+            : computeDefaultLevelScores(r.points);
+        return [
+          `| ${r.element} (${r.points}) | ${scores[0]} | ${r.veryHigh.replace(/\n/g, ' ')} |`,
+          `| ↑ | ${scores[1]} | ${r.high.replace(/\n/g, ' ')} |`,
+          `| ↑ | ${scores[2]} | ${r.medium.replace(/\n/g, ' ')} |`,
+          `| ↑ | ${scores[3]} | ${r.low.replace(/\n/g, ' ')} |`,
+        ];
+      }),
+      '',
+    ];
+  });
 
   const lines = [
-    `# ${semester} (${subject.name})과 평가 운영 계획 — ${plan.title}`,
+    `# ${semester} (${subject.name})과 평가 운영 계획`,
     `- **학교명 / 학년 / 학점(시수) / 성취도**: ${plan.schoolName} / ${plan.grade} / ${plan.credits || '3'} / ${plan.achievementScale || '5단계'}`,
-    `- **기준학급 / 지도교사**: ${plan.targetClasses || `${plan.grade} 전체`} / ${plan.teacherName || '담당교사'}`,
-    `- **평가 방법 / 영역 / 반영 비율 / 시기**: ${FORMAT_LABELS[plan.format].label} / ${DOMAIN_LABELS[plan.domain].label} / ${plan.reflectionRatio || '50%'} / ${plan.assessmentPeriod || '학기 중'}`,
-    `- **관련 대단원**: ${plan.unitName}`,
+    `- **기준학급 / 지도교사 / 수행평가 총 반영비율**: ${plan.targetClasses || `${plan.grade} 전체`} / ${plan.teacherName || '담당교사'} / ${totalReflectionRatio}`,
     '',
     '## 1. 평가 목적 및 평가 방향, 평가 방침',
     plan.assessmentPurposeAndPolicy?.trim() || buildDefaultAssessmentPurpose(subject.name),
     '',
-    `## 2. 수행평가 세부 계획 — ${plan.title}`,
-    `- **핵심 아이디어**: ${plan.coreIdeas2022} / ${plan.reconstructedCoreIdeas}`,
-    `- **핵심질문**:`,
-    `  - [사실적] ${plan.essentialQuestions.factual}`,
-    `  - [개념적] ${plan.essentialQuestions.conceptual}`,
-    `  - [토론적] ${plan.essentialQuestions.debatable}`,
-    `- **교육과정 성취기준**:`,
-    ...matchedStandards.map((s) => `  - ${s.code} ${s.text}`),
-    `- **학습 내용 요소**:`,
-    `  - [지식·이해] ${plan.contentElements.knowledge}`,
-    `  - [과정·기능] ${plan.contentElements.process}`,
-    `  - [가치·태도] ${plan.contentElements.attitude}`,
-    `- **수행과제 흐름/단계**: ${plan.taskDescription}`,
-    `${plan.taskSteps}`,
-    `- **AI 활용**:`,
-    `  - 허용: ${aiAllowed}`,
-    `  - 금지: ${aiProhibited}`,
-    '',
-    `## 3. 채점 기준표 (총 ${totalPoints}점)`,
-    '| 평가 요소 (배점) | 점수 | 채점 기준 |',
-    '|---|---:|---|',
-    ...plan.rubric.flatMap((r) => {
-      const scores =
-        r.levelScores && r.levelScores.length === 4
-          ? r.levelScores
-          : computeDefaultLevelScores(r.points);
-      return [
-        `| ${r.element} (${r.points}) | ${scores[0]} | ${r.veryHigh.replace(/\n/g, ' ')} |`,
-        `| ↑ | ${scores[1]} | ${r.high.replace(/\n/g, ' ')} |`,
-        `| ↑ | ${scores[2]} | ${r.medium.replace(/\n/g, ' ')} |`,
-        `| ↑ | ${scores[3]} | ${r.low.replace(/\n/g, ' ')} |`,
-      ];
-    }),
-    '',
-    '## 4. 유의 사항(결시자와 학적변동자 처리 기준 포함)',
-    plan.absenteeAndNotes?.trim() || buildDefaultAbsenteeNotes(plan.title),
+    ...taskSections,
+    '## 유의 사항(결시자와 학적변동자 처리 기준 포함)',
+    plan.absenteeAndNotes?.trim() ||
+      buildDefaultAbsenteeNotes(activeTasks.map((t) => t.title).join(', ')),
   ];
 
   return lines.join('\n');

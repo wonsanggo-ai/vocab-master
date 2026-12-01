@@ -42,6 +42,7 @@ import type {
   AssessmentFormat,
   CurriculumSubjectId,
   LanguageDomain,
+  PerformanceTaskSection,
   SchoolLevel,
   VocabDeck,
 } from '../types';
@@ -80,31 +81,122 @@ function loadSavedPlans(): AssessmentDesignPlan[] {
   return [];
 }
 
-function createInitialPlan(orgName: string): AssessmentDesignPlan {
-  const ex = CURRICULUM_EXAMPLES[0];
-  const subj = CURRICULUM_SUBJECTS[ex.plan.subjectId];
+function parseRatioNum(ratio: string | undefined): number {
+  const m = String(ratio || '').match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function buildTaskSectionFromExample(
+  ex: CurriculumExampleTemplate,
+  ratio: string,
+  period: string,
+  rank: string
+): PerformanceTaskSection {
   return {
-    ...ex.plan,
-    id: `plan-${Date.now()}`,
-    updatedAt: new Date().toISOString(),
-    schoolName: orgName || ex.plan.schoolName,
-    academicYearSemester: '2026학년도 1학기',
-    credits: ex.plan.schoolLevel === 'high' ? '3' : '3~4',
-    achievementScale: '5단계',
-    targetClasses: `${ex.plan.grade} 전체`,
-    teacherName: '',
-    reflectionRatio: '50%',
-    assessmentPeriod: '5월 3주',
-    assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subj.name),
-    aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
-    absenteeAndNotes: buildDefaultAbsenteeNotes(ex.plan.title),
+    enabled: true,
+    format: ex.plan.format,
+    domain: ex.plan.domain,
+    title: ex.plan.title,
+    unitName: ex.plan.unitName,
+    reflectionRatio: ratio,
+    assessmentPeriod: period,
+    tieBreakerRank: rank,
+    achievementCodes: [...ex.plan.achievementCodes],
+    coreIdeas2022: ex.plan.coreIdeas2022,
+    reconstructedCoreIdeas: ex.plan.reconstructedCoreIdeas,
     essentialQuestions: { ...ex.plan.essentialQuestions },
     contentElements: { ...ex.plan.contentElements },
+    taskDescription: ex.plan.taskDescription,
+    taskSteps: ex.plan.taskSteps,
+    aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
     rubric: ex.plan.rubric.map((r) => ({
       ...r,
       levelScores: r.levelScores || computeDefaultLevelScores(r.points),
     })),
-    lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l })),
+  };
+}
+
+function findExampleFor(schoolLevel: SchoolLevel, format: AssessmentFormat): CurriculumExampleTemplate {
+  return (
+    CURRICULUM_EXAMPLES.find((e) => e.schoolLevel === schoolLevel && e.plan.format === format) ||
+    CURRICULUM_EXAMPLES.find((e) => e.plan.format === format) ||
+    CURRICULUM_EXAMPLES[0]
+  );
+}
+
+function ensureDualTasks(raw: AssessmentDesignPlan): AssessmentDesignPlan {
+  if (raw.writtenTask && raw.oralTask) return raw;
+  const writtenEx = findExampleFor(raw.schoolLevel, 'written');
+  const oralEx = findExampleFor(raw.schoolLevel, 'oral');
+  const fromCurrent = (fmt: AssessmentFormat, rank: string, defaultPeriod: string): PerformanceTaskSection => ({
+    enabled: true,
+    format: fmt,
+    domain: raw.domain,
+    title: raw.title,
+    unitName: raw.unitName,
+    reflectionRatio: raw.reflectionRatio || '25%',
+    assessmentPeriod: raw.assessmentPeriod || defaultPeriod,
+    tieBreakerRank: rank,
+    achievementCodes: [...raw.achievementCodes],
+    coreIdeas2022: raw.coreIdeas2022,
+    reconstructedCoreIdeas: raw.reconstructedCoreIdeas,
+    essentialQuestions: { ...raw.essentialQuestions },
+    contentElements: { ...raw.contentElements },
+    taskDescription: raw.taskDescription,
+    taskSteps: raw.taskSteps,
+    aiUsagePolicy: {
+      allowed: raw.aiUsagePolicy?.allowed || DEFAULT_AI_USAGE_POLICY.allowed,
+      prohibited: raw.aiUsagePolicy?.prohibited || DEFAULT_AI_USAGE_POLICY.prohibited,
+    },
+    rubric: raw.rubric.map((r) => ({
+      ...r,
+      levelScores: r.levelScores || computeDefaultLevelScores(r.points),
+    })),
+  });
+
+  return {
+    ...raw,
+    writtenTask:
+      raw.writtenTask ||
+      (raw.format === 'written'
+        ? fromCurrent('written', '1순위', '5월 2주')
+        : buildTaskSectionFromExample(writtenEx, '25%', '5월 2주', '1순위')),
+    oralTask:
+      raw.oralTask ||
+      (raw.format === 'oral'
+        ? fromCurrent('oral', '2순위', '6월 2주')
+        : buildTaskSectionFromExample(oralEx, '25%', '6월 2주', '2순위')),
+  };
+}
+
+function createInitialPlan(orgName: string): AssessmentDesignPlan {
+  const writtenEx = findExampleFor('middle', 'written');
+  const oralEx = findExampleFor('middle', 'oral');
+  const subj = CURRICULUM_SUBJECTS[writtenEx.plan.subjectId];
+  const writtenTask = buildTaskSectionFromExample(writtenEx, '25%', '5월 2주', '1순위');
+  const oralTask = buildTaskSectionFromExample(oralEx, '25%', '6월 2주', '2순위');
+
+  return {
+    ...writtenEx.plan,
+    id: `plan-${Date.now()}`,
+    updatedAt: new Date().toISOString(),
+    schoolName: orgName || writtenEx.plan.schoolName,
+    academicYearSemester: '2026학년도 1학기',
+    credits: writtenEx.plan.schoolLevel === 'high' ? '3' : '3~4',
+    achievementScale: '5단계',
+    targetClasses: `${writtenEx.plan.grade} 전체`,
+    teacherName: '',
+    reflectionRatio: '50%',
+    assessmentPeriod: '5월 2주 / 6월 2주',
+    assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subj.name),
+    aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
+    absenteeAndNotes: buildDefaultAbsenteeNotes(`${writtenTask.title}, ${oralTask.title}`),
+    essentialQuestions: { ...writtenTask.essentialQuestions },
+    contentElements: { ...writtenTask.contentElements },
+    rubric: writtenTask.rubric.map((r) => ({ ...r })),
+    lessonPlans: writtenEx.plan.lessonPlans.map((l) => ({ ...l })),
+    writtenTask,
+    oralTask,
   };
 }
 
@@ -140,9 +232,48 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   const [plan, setPlan] = useState<AssessmentDesignPlan>(() =>
     createInitialPlan(settings.orgName)
   );
+  const [activeTaskTab, setActiveTaskTab] = useState<AssessmentFormat>('written');
   const [topicInput, setTopicInput] = useState('');
   const [extraNotes, setExtraNotes] = useState('');
   const [showAllDomainStandards, setShowAllDomainStandards] = useState(false);
+
+  const normalizedPlan = useMemo(() => ensureDualTasks(plan), [plan]);
+  const activeTask: PerformanceTaskSection =
+    activeTaskTab === 'written' ? normalizedPlan.writtenTask! : normalizedPlan.oralTask!;
+
+  const updateActiveTask = (updater: (prevTask: PerformanceTaskSection) => PerformanceTaskSection) => {
+    setPlan((prev) => {
+      const ensured = ensureDualTasks(prev);
+      const key = activeTaskTab === 'written' ? 'writtenTask' : 'oralTask';
+      const nextTask = updater(ensured[key]!);
+      const nextWritten = activeTaskTab === 'written' ? nextTask : ensured.writtenTask!;
+      const nextOral = activeTaskTab === 'oral' ? nextTask : ensured.oralTask!;
+      const sumRatio =
+        (nextWritten.enabled ? parseRatioNum(nextWritten.reflectionRatio) : 0) +
+        (nextOral.enabled ? parseRatioNum(nextOral.reflectionRatio) : 0);
+      return {
+        ...ensured,
+        [key]: nextTask,
+        format: activeTaskTab,
+        domain: nextTask.domain,
+        title: nextTask.title,
+        unitName: nextTask.unitName,
+        achievementCodes: nextTask.achievementCodes,
+        reflectionRatio: sumRatio > 0 ? `${sumRatio}%` : ensured.reflectionRatio,
+        rubric: nextTask.rubric,
+      };
+    });
+  };
+
+  const totalPerformanceRatio = useMemo(() => {
+    const w = normalizedPlan.writtenTask?.enabled
+      ? parseRatioNum(normalizedPlan.writtenTask.reflectionRatio)
+      : 0;
+    const o = normalizedPlan.oralTask?.enabled
+      ? parseRatioNum(normalizedPlan.oralTask.reflectionRatio)
+      : 0;
+    return w + o;
+  }, [normalizedPlan.writtenTask, normalizedPlan.oralTask]);
 
   const subject = CURRICULUM_SUBJECTS[plan.subjectId];
 
@@ -152,15 +283,15 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   );
 
   const visibleStandards = useMemo(() => {
-    if (showAllDomainStandards || plan.domain === 'integrated') {
+    if (showAllDomainStandards || activeTask.domain === 'integrated') {
       return subject.standards;
     }
-    return subject.standards.filter((s) => s.domain === plan.domain);
-  }, [subject, plan.domain, showAllDomainStandards]);
+    return subject.standards.filter((s) => s.domain === activeTask.domain);
+  }, [subject, activeTask.domain, showAllDomainStandards]);
 
   const totalRubricPoints = useMemo(
-    () => plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0),
-    [plan.rubric]
+    () => activeTask.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0),
+    [activeTask.rubric]
   );
 
   const persistPlans = (next: AssessmentDesignPlan[]) => {
@@ -255,81 +386,115 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
     const nextSubjectId: CurriculumSubjectId =
       nextLevel === 'middle' ? 'middle_english' : 'high_common1';
     const nextSubject = CURRICULUM_SUBJECTS[nextSubjectId];
-    const defaultCodes = nextSubject.standards
-      .filter((s) => plan.domain === 'integrated' || s.domain === plan.domain)
-      .slice(0, 3)
-      .map((s) => s.code);
+    const writtenEx = findExampleFor(nextLevel, 'written');
+    const oralEx = findExampleFor(nextLevel, 'oral');
+    const nextWritten = buildTaskSectionFromExample(writtenEx, '25%', '5월 2주', '1순위');
+    const nextOral = buildTaskSectionFromExample(oralEx, '25%', '6월 2주', '2순위');
 
     setPlan((prev) => ({
       ...prev,
       schoolLevel: nextLevel,
       subjectId: nextSubjectId,
       grade: nextSubject.defaultGrade,
-      achievementCodes: defaultCodes,
+      credits: nextLevel === 'high' ? '3' : '3~4',
+      targetClasses: `${nextSubject.defaultGrade} 전체`,
+      achievementCodes: nextWritten.achievementCodes,
       coreConcepts: nextSubject.coreConcepts.slice(0, 4),
       commandTerms: nextSubject.commandTerms.slice(0, 3).map((c) => c.term),
-      rubric: getGeneralRubricPreset(prev.format, nextLevel),
+      rubric: nextWritten.rubric,
+      writtenTask: nextWritten,
+      oralTask: nextOral,
     }));
   };
 
   const handleSubjectChange = (nextSubjectId: CurriculumSubjectId) => {
     const nextSubject = CURRICULUM_SUBJECTS[nextSubjectId];
     const defaultCodes = nextSubject.standards
-      .filter((s) => plan.domain === 'integrated' || s.domain === plan.domain)
+      .filter((s) => activeTask.domain === 'integrated' || s.domain === activeTask.domain)
       .slice(0, 3)
       .map((s) => s.code);
 
-    setPlan((prev) => ({
-      ...prev,
-      schoolLevel: nextSubject.schoolLevel,
-      subjectId: nextSubjectId,
-      grade: nextSubject.defaultGrade,
-      achievementCodes: defaultCodes,
-    }));
+    setPlan((prev) => {
+      const ensured = ensureDualTasks(prev);
+      const key = activeTaskTab === 'written' ? 'writtenTask' : 'oralTask';
+      return {
+        ...ensured,
+        schoolLevel: nextSubject.schoolLevel,
+        subjectId: nextSubjectId,
+        grade: nextSubject.defaultGrade,
+        achievementCodes: defaultCodes,
+        [key]: { ...ensured[key]!, achievementCodes: defaultCodes },
+      };
+    });
   };
 
   const handleFormatChange = (nextFormat: AssessmentFormat) => {
+    setActiveTaskTab(nextFormat);
     setPlan((prev) => ({
-      ...prev,
+      ...ensureDualTasks(prev),
       format: nextFormat,
-      rubric: getGeneralRubricPreset(nextFormat, prev.schoolLevel),
     }));
   };
 
   const handleLoadExample = (ex: CurriculumExampleTemplate) => {
     const subj = CURRICULUM_SUBJECTS[ex.plan.subjectId];
-    setPlan((prev) => ({
-      ...ex.plan,
-      id: `plan-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
-      schoolName: settings.orgName || ex.plan.schoolName,
-      academicYearSemester: prev.academicYearSemester || '2026학년도 1학기',
-      credits: ex.plan.schoolLevel === 'high' ? '3' : '3~4',
-      achievementScale: prev.achievementScale || '5단계',
-      targetClasses: `${ex.plan.grade} 전체`,
-      teacherName: prev.teacherName || '',
-      reflectionRatio: prev.reflectionRatio || '50%',
-      assessmentPeriod: prev.assessmentPeriod || '5월 3주',
-      assessmentPurposeAndPolicy: buildDefaultAssessmentPurpose(subj.name),
-      aiUsagePolicy: { ...DEFAULT_AI_USAGE_POLICY },
-      absenteeAndNotes: buildDefaultAbsenteeNotes(ex.plan.title),
-      essentialQuestions: { ...ex.plan.essentialQuestions },
-      contentElements: { ...ex.plan.contentElements },
-      rubric: ex.plan.rubric.map((r) => ({
+    const targetFormat = ex.plan.format;
+    setActiveTaskTab(targetFormat);
+    setPlan((prev) => {
+      const ensured = ensureDualTasks(prev);
+      const existingSection = targetFormat === 'written' ? ensured.writtenTask! : ensured.oralTask!;
+      const loadedSection = buildTaskSectionFromExample(
+        ex,
+        existingSection.reflectionRatio || '25%',
+        existingSection.assessmentPeriod || (targetFormat === 'written' ? '5월 2주' : '6월 2주'),
+        existingSection.tieBreakerRank || (targetFormat === 'written' ? '1순위' : '2순위')
+      );
+      loadedSection.rubric = loadedSection.rubric.map((r) => ({
         ...r,
         id: `${r.id}-${Date.now()}`,
-        levelScores: r.levelScores || computeDefaultLevelScores(r.points),
-      })),
-      lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l, id: `${l.id}-${Date.now()}` })),
-    }));
+      }));
+      return {
+        ...ensured,
+        schoolLevel: ex.plan.schoolLevel,
+        subjectId: ex.plan.subjectId,
+        schoolName: settings.orgName || ex.plan.schoolName,
+        grade: ex.plan.grade,
+        format: targetFormat,
+        domain: ex.plan.domain,
+        title: ex.plan.title,
+        unitName: ex.plan.unitName,
+        achievementCodes: [...ex.plan.achievementCodes],
+        competencies: [...ex.plan.competencies],
+        coreConcepts: [...ex.plan.coreConcepts],
+        commandTerms: [...ex.plan.commandTerms],
+        assessmentPurposeAndPolicy:
+          prev.assessmentPurposeAndPolicy || buildDefaultAssessmentPurpose(subj.name),
+        lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l, id: `${l.id}-${Date.now()}` })),
+        ...(targetFormat === 'written'
+          ? { writtenTask: loadedSection }
+          : { oralTask: loadedSection }),
+      };
+    });
     setTopicInput(ex.plan.title);
-    showToast(`[${ex.label}] PDF 공식 예시를 불러왔습니다.`, 'success');
+    showToast(
+      `[${ex.label}] 예시를 ${targetFormat === 'written' ? '논술형' : '구술형'} 섹션에 불러왔습니다.`,
+      'success'
+    );
   };
 
   const toggleItem = (
     field: 'competencies' | 'coreConcepts' | 'commandTerms' | 'achievementCodes',
     value: string
   ) => {
+    if (field === 'achievementCodes') {
+      updateActiveTask((t) => {
+        const next = t.achievementCodes.includes(value)
+          ? t.achievementCodes.filter((v) => v !== value)
+          : [...t.achievementCodes, value];
+        return { ...t, achievementCodes: next };
+      });
+      return;
+    }
     setPlan((prev) => {
       const list = prev[field];
       const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
@@ -343,7 +508,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
       showToast('먼저 본인의 Gemini API 키를 입력해 주세요.', 'warning');
       return;
     }
-    if (plan.achievementCodes.length === 0) {
+    if (activeTask.achievementCodes.length === 0) {
       showToast('최소 1개 이상의 성취기준을 선택해 주세요.', 'warning');
       return;
     }
@@ -364,36 +529,64 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
         subjectId: plan.subjectId,
         schoolName: plan.schoolName,
         grade: plan.grade,
-        domain: plan.domain,
-        format: plan.format,
-        topic: topicInput.trim() || plan.title,
-        unitName: plan.unitName,
+        domain: activeTask.domain,
+        format: activeTaskTab,
+        topic: topicInput.trim() || activeTask.title,
+        unitName: activeTask.unitName,
         competencies: plan.competencies,
         coreConcepts: plan.coreConcepts,
         commandTerms: plan.commandTerms,
-        achievementCodes: plan.achievementCodes,
+        achievementCodes: activeTask.achievementCodes,
         linkedDeckWords,
         extraNotes,
       });
 
-      setPlan((prev) => ({
-        ...generated,
-        id: prev.id,
-        updatedAt: new Date().toISOString(),
-        linkedDeckId: prev.linkedDeckId,
-        academicYearSemester: prev.academicYearSemester || '2026학년도 1학기',
-        credits: prev.credits || (prev.schoolLevel === 'high' ? '3' : '3~4'),
-        achievementScale: prev.achievementScale || '5단계',
-        targetClasses: prev.targetClasses || `${prev.grade} 전체`,
-        teacherName: prev.teacherName || '',
-        reflectionRatio: prev.reflectionRatio || '50%',
-        assessmentPeriod: prev.assessmentPeriod || '5월 3주',
-        rubric:
-          generated.rubric.length > 0
-            ? generated.rubric
-            : getGeneralRubricPreset(plan.format, plan.schoolLevel),
-      }));
-      showToast('Gemini AI가 대구미래역량교육과정 평가 설계서를 생성했습니다!', 'success');
+      const genRubric =
+        generated.rubric.length > 0
+          ? generated.rubric
+          : getGeneralRubricPreset(activeTaskTab, plan.schoolLevel);
+
+      setPlan((prev) => {
+        const ensured = ensureDualTasks(prev);
+        const key = activeTaskTab === 'written' ? 'writtenTask' : 'oralTask';
+        const prevSec = ensured[key]!;
+        const updatedSec: PerformanceTaskSection = {
+          ...prevSec,
+          enabled: true,
+          format: activeTaskTab,
+          domain: activeTask.domain,
+          title: generated.title,
+          unitName: generated.unitName,
+          achievementCodes: [...activeTask.achievementCodes],
+          coreIdeas2022: generated.coreIdeas2022,
+          reconstructedCoreIdeas: generated.reconstructedCoreIdeas,
+          essentialQuestions: { ...generated.essentialQuestions },
+          contentElements: { ...generated.contentElements },
+          taskDescription: generated.taskDescription,
+          taskSteps: generated.taskSteps,
+          aiUsagePolicy: {
+            allowed: generated.aiUsagePolicy?.allowed || DEFAULT_AI_USAGE_POLICY.allowed,
+            prohibited: generated.aiUsagePolicy?.prohibited || DEFAULT_AI_USAGE_POLICY.prohibited,
+          },
+          rubric: genRubric,
+        };
+        return {
+          ...ensured,
+          updatedAt: new Date().toISOString(),
+          assessmentPurposeAndPolicy:
+            generated.assessmentPurposeAndPolicy || ensured.assessmentPurposeAndPolicy,
+          lessonPlans:
+            generated.lessonPlans.length > 0 ? generated.lessonPlans : ensured.lessonPlans,
+          title: updatedSec.title,
+          unitName: updatedSec.unitName,
+          rubric: genRubric,
+          [key]: updatedSec,
+        };
+      });
+      showToast(
+        `Gemini AI가 ${activeTaskTab === 'written' ? '논술형(서답형)' : '구술형'} 섹션 설계서를 생성했습니다!`,
+        'success'
+      );
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'AI 평가 설계 생성 중 오류가 발생했습니다.',
@@ -437,7 +630,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
 
   const handleCopyMarkdown = async () => {
     try {
-      await navigator.clipboard.writeText(buildAssessmentMarkdown(plan));
+      await navigator.clipboard.writeText(buildAssessmentMarkdown(normalizedPlan));
       showToast('평가 설계서(마크다운)가 클립보드에 복사되었습니다.', 'success');
     } catch {
       showToast('클립보드 복사에 실패했습니다.', 'error');
@@ -447,16 +640,16 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   const handleDownloadHwpx = async () => {
     setIsExportingHwpx(true);
     try {
-      const blob = await buildOfficialEvalPlanHwpxBlob(plan);
+      const blob = await buildOfficialEvalPlanHwpxBlob(normalizedPlan);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const safeTitle = (plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
+      const safeTitle = (normalizedPlan.writtenTask?.title || plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
       const safeSem = (plan.academicYearSemester || '2026학년도_1학기').replace(/\s+/g, '_');
       a.download = `[${subject.name}]_${safeSem}_평가운영계획_${safeTitle}.hwpx`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('공식 서식 HWPX(.hwpx) 파일을 다운로드했습니다. 한글에서 바로 열어 편집할 수 있습니다.', 'success');
+      showToast('공식 서식 HWPX(.hwpx) 파일을 다운로드했습니다. 논술형·구술형 영역과 반영 비율이 모두 포함되었습니다.', 'success');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'HWPX 파일 생성 중 오류가 발생했습니다.',
@@ -468,12 +661,12 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   };
 
   const handleDownloadHtml = () => {
-    const html = buildOfficialEvalPlanHtmlDocument(plan);
+    const html = buildOfficialEvalPlanHtmlDocument(normalizedPlan);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeTitle = (plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
+    const safeTitle = (normalizedPlan.writtenTask?.title || plan.title || '평가운영계획').replace(/[\\/:*?"<>|]/g, '_');
     a.download = `${safeTitle}_${subject.name}_평가계획서.html`;
     a.click();
     URL.revokeObjectURL(url);
@@ -484,7 +677,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   };
 
   const handlePrintOfficialForm = () => {
-    const html = buildOfficialEvalPlanHtmlDocument(plan);
+    const html = buildOfficialEvalPlanHtmlDocument(normalizedPlan);
     const win = window.open('', '_blank', 'width=960,height=1000');
     if (!win) {
       handleDownloadHtml();
@@ -497,10 +690,10 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   };
 
   const handleAddRubricRow = () => {
-    setPlan((prev) => ({
-      ...prev,
+    updateActiveTask((t) => ({
+      ...t,
       rubric: [
-        ...prev.rubric,
+        ...t.rubric,
         {
           id: `rub-${Date.now()}`,
           element: '새 평가 요소',
@@ -852,9 +1045,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
           <div className="space-y-1.5">
             <label className="block text-xs font-extrabold text-slate-700">이해 / 표현 기능</label>
             <select
-              value={plan.domain}
+              value={activeTask.domain}
               onChange={(e) =>
-                setPlan((prev) => ({ ...prev, domain: e.target.value as LanguageDomain }))
+                updateActiveTask((t) => ({ ...t, domain: e.target.value as LanguageDomain }))
               }
               className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white text-slate-800"
             >
@@ -868,25 +1061,25 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
 
           {/* Assessment Format */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-extrabold text-slate-700">평가 유형 (택 1)</label>
+            <label className="block text-xs font-extrabold text-slate-700">편집 · AI 생성 대상 섹션</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => handleFormatChange('written')}
                 className={`inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-xs font-extrabold border transition ${
-                  plan.format === 'written'
+                  activeTaskTab === 'written'
                     ? 'bg-[#005596] text-white border-[#005596] shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 <PenTool className="w-3.5 h-3.5" />
-                서답형(서논술)
+                논술형(서답)
               </button>
               <button
                 type="button"
                 onClick={() => handleFormatChange('oral')}
                 className={`inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-xs font-extrabold border transition ${
-                  plan.format === 'oral'
+                  activeTaskTab === 'oral'
                     ? 'bg-[#005596] text-white border-[#005596] shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
@@ -940,7 +1133,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-extrabold text-slate-700">
-              과목별 성취기준 선택 ({plan.achievementCodes.length}개 선택됨)
+              [{activeTaskTab === 'written' ? '논술형' : '구술형'}] 과목별 성취기준 선택 ({activeTask.achievementCodes.length}개 선택됨)
             </label>
             <button
               type="button"
@@ -952,7 +1145,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
           </div>
           <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50/40">
             {visibleStandards.map((st) => {
-              const checked = plan.achievementCodes.includes(st.code);
+              const checked = activeTask.achievementCodes.includes(st.code);
               return (
                 <label
                   key={st.code}
@@ -1123,12 +1316,12 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                setPlan((prev) => ({
-                  ...prev,
-                  rubric: getGeneralRubricPreset(prev.format, prev.schoolLevel),
+                updateActiveTask((t) => ({
+                  ...t,
+                  rubric: getGeneralRubricPreset(activeTaskTab, plan.schoolLevel),
                 }));
                 showToast(
-                  `${subject.schoolLabel} ${FORMAT_LABELS[plan.format].label} 일반적 채점 기준표를 적용했습니다.`,
+                  `${subject.schoolLabel} ${FORMAT_LABELS[activeTaskTab].label} 일반적 채점 기준표를 적용했습니다.`,
                   'info'
                 );
               }}
@@ -1147,12 +1340,12 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               {isGenerating ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Gemini AI가 평가 설계서를 작성 중...
+                  Gemini AI가 {activeTaskTab === 'written' ? '논술형' : '구술형'} 설계서를 작성 중...
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 text-amber-300" />
-                  Gemini AI로 평가 설계서 자동 생성
+                  Gemini AI로 [{activeTaskTab === 'written' ? '논술형' : '구술형'}] 자동 생성
                 </>
               )}
             </button>
@@ -1298,13 +1491,115 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {/* Dual Section Switcher: 논술형(서답형) & 구술형 + 수행평가 총 반영 비율 */}
+        <div className="rounded-2xl bg-slate-50 border border-[#DCE1E7] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs sm:text-sm font-extrabold text-[#1B365D]">
+              수행평가 영역별 섹션 설계 (HWPX 평가 개요 2열 · 세부 계획 가/나 자동 연동)
+            </div>
+            <span className="px-3 py-1 rounded-full bg-[#1B365D] text-white text-xs font-extrabold">
+              수행평가 총 반영 비율: {totalPerformanceRatio}%
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {(['written', 'oral'] as const).map((fmt) => {
+              const sec =
+                fmt === 'written' ? normalizedPlan.writtenTask! : normalizedPlan.oralTask!;
+              const isSelected = activeTaskTab === fmt;
+              const secPoints = sec.rubric.reduce((s, r) => s + (Number(r.points) || 0), 0);
+              return (
+                <div
+                  key={fmt}
+                  onClick={() => handleFormatChange(fmt)}
+                  className={`cursor-pointer rounded-xl border-2 p-3.5 transition space-y-2 ${
+                    isSelected
+                      ? 'bg-white border-[#005596] shadow-xs'
+                      : 'bg-white/70 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                          fmt === 'written'
+                            ? 'bg-sky-100 text-[#005596]'
+                            : 'bg-indigo-100 text-indigo-800'
+                        }`}
+                      >
+                        {fmt === 'written' ? (
+                          <>
+                            <PenTool className="w-3 h-3" /> 가. 논술형 (서답형·서논술형)
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="w-3 h-3" /> 나. 구술형 (말하기·발표)
+                          </>
+                        )}
+                      </span>
+                      {isSelected && (
+                        <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                          편집 중
+                        </span>
+                      )}
+                    </div>
+                    <label
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={sec.enabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPlan((prev) => {
+                            const ensured = ensureDualTasks(prev);
+                            const key = fmt === 'written' ? 'writtenTask' : 'oralTask';
+                            const otherKey = fmt === 'written' ? 'oralTask' : 'writtenTask';
+                            if (!checked && !ensured[otherKey]?.enabled) {
+                              showToast('최소 1개 이상의 수행평가 영역은 포함되어야 합니다.', 'warning');
+                              return ensured;
+                            }
+                            return {
+                              ...ensured,
+                              [key]: { ...ensured[key]!, enabled: checked },
+                            };
+                          });
+                        }}
+                        className="rounded text-[#005596]"
+                      />
+                      HWPX 포함
+                    </label>
+                  </div>
+                  <div className="text-sm font-extrabold text-slate-900 truncate">
+                    {sec.title || '(영역명 입력)'}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 font-bold text-[#1B365D]">
+                      반영 비율 {sec.reflectionRatio || '25%'}
+                    </span>
+                    <span>만점 {secPoints}점</span>
+                    <span>·</span>
+                    <span>{sec.assessmentPeriod || '학기 중'}</span>
+                    <span>·</span>
+                    <span>성취기준 {sec.achievementCodes.length}개</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Active Section Meta Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="lg:col-span-2">
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">수행평가 영역명</label>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+              [{activeTaskTab === 'written' ? '논술형' : '구술형'}] 수행평가 영역명
+            </label>
             <input
               type="text"
-              value={plan.title}
-              onChange={(e) => setPlan((prev) => ({ ...prev, title: e.target.value }))}
+              value={activeTask.title}
+              onChange={(e) => updateActiveTask((t) => ({ ...t, title: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-extrabold text-[#1B365D]"
             />
           </div>
@@ -1312,8 +1607,8 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             <label className="block text-[11px] font-bold text-slate-500 mb-1">관련 대단원</label>
             <input
               type="text"
-              value={plan.unitName}
-              onChange={(e) => setPlan((prev) => ({ ...prev, unitName: e.target.value }))}
+              value={activeTask.unitName}
+              onChange={(e) => updateActiveTask((t) => ({ ...t, unitName: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
             />
           </div>
@@ -1334,29 +1629,43 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               <label className="block text-[11px] font-bold text-slate-500 mb-1">반영 비율</label>
               <input
                 type="text"
-                value={plan.reflectionRatio ?? '50%'}
-                onChange={(e) => setPlan((prev) => ({ ...prev, reflectionRatio: e.target.value }))}
-                placeholder="50%"
-                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
+                value={activeTask.reflectionRatio ?? '25%'}
+                onChange={(e) =>
+                  updateActiveTask((t) => ({ ...t, reflectionRatio: e.target.value }))
+                }
+                placeholder="25%"
+                className="w-full px-2 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
               />
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-500 mb-1">평가 시기</label>
               <input
                 type="text"
-                value={plan.assessmentPeriod ?? '5월 3주'}
-                onChange={(e) => setPlan((prev) => ({ ...prev, assessmentPeriod: e.target.value }))}
-                placeholder="4월 3주"
-                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
+                value={activeTask.assessmentPeriod ?? '5월 2주'}
+                onChange={(e) =>
+                  updateActiveTask((t) => ({ ...t, assessmentPeriod: e.target.value }))
+                }
+                placeholder="5월 2주"
+                className="w-full px-2 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
               />
             </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">동점자 순위</label>
+            <input
+              type="text"
+              value={activeTask.tieBreakerRank ?? (activeTaskTab === 'written' ? '1순위' : '2순위')}
+              onChange={(e) => updateActiveTask((t) => ({ ...t, tieBreakerRank: e.target.value }))}
+              placeholder="1순위"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-center"
+            />
           </div>
         </div>
 
         {/* Section A: Learning Goals & Assessment Plan */}
         <div className="space-y-4">
           <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
-            가. 학습목표 및 수행평가 세부 계획
+            {activeTaskTab === 'written' ? '가. 논술형(서답형)' : '나. 구술형'} 학습목표 및 수행평가 세부 계획
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1366,8 +1675,8 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={3}
-                value={plan.coreIdeas2022}
-                onChange={(e) => setPlan((prev) => ({ ...prev, coreIdeas2022: e.target.value }))}
+                value={activeTask.coreIdeas2022}
+                onChange={(e) => updateActiveTask((t) => ({ ...t, coreIdeas2022: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
               />
             </div>
@@ -1377,9 +1686,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={3}
-                value={plan.reconstructedCoreIdeas}
+                value={activeTask.reconstructedCoreIdeas}
                 onChange={(e) =>
-                  setPlan((prev) => ({ ...prev, reconstructedCoreIdeas: e.target.value }))
+                  updateActiveTask((t) => ({ ...t, reconstructedCoreIdeas: e.target.value }))
                 }
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
               />
@@ -1396,11 +1705,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  value={plan.essentialQuestions.factual}
+                  value={activeTask.essentialQuestions.factual}
                   onChange={(e) =>
-                    setPlan((prev) => ({
-                      ...prev,
-                      essentialQuestions: { ...prev.essentialQuestions, factual: e.target.value },
+                    updateActiveTask((t) => ({
+                      ...t,
+                      essentialQuestions: { ...t.essentialQuestions, factual: e.target.value },
                     }))
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
@@ -1412,14 +1721,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  value={plan.essentialQuestions.conceptual}
+                  value={activeTask.essentialQuestions.conceptual}
                   onChange={(e) =>
-                    setPlan((prev) => ({
-                      ...prev,
-                      essentialQuestions: {
-                        ...prev.essentialQuestions,
-                        conceptual: e.target.value,
-                      },
+                    updateActiveTask((t) => ({
+                      ...t,
+                      essentialQuestions: { ...t.essentialQuestions, conceptual: e.target.value },
                     }))
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
@@ -1431,11 +1737,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  value={plan.essentialQuestions.debatable}
+                  value={activeTask.essentialQuestions.debatable}
                   onChange={(e) =>
-                    setPlan((prev) => ({
-                      ...prev,
-                      essentialQuestions: { ...prev.essentialQuestions, debatable: e.target.value },
+                    updateActiveTask((t) => ({
+                      ...t,
+                      essentialQuestions: { ...t.essentialQuestions, debatable: e.target.value },
                     }))
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
@@ -1452,11 +1758,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={plan.contentElements.knowledge}
+                value={activeTask.contentElements.knowledge}
                 onChange={(e) =>
-                  setPlan((prev) => ({
-                    ...prev,
-                    contentElements: { ...prev.contentElements, knowledge: e.target.value },
+                  updateActiveTask((t) => ({
+                    ...t,
+                    contentElements: { ...t.contentElements, knowledge: e.target.value },
                   }))
                 }
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
@@ -1468,11 +1774,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={plan.contentElements.process}
+                value={activeTask.contentElements.process}
                 onChange={(e) =>
-                  setPlan((prev) => ({
-                    ...prev,
-                    contentElements: { ...prev.contentElements, process: e.target.value },
+                  updateActiveTask((t) => ({
+                    ...t,
+                    contentElements: { ...t.contentElements, process: e.target.value },
                   }))
                 }
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
@@ -1484,11 +1790,11 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={plan.contentElements.attitude}
+                value={activeTask.contentElements.attitude}
                 onChange={(e) =>
-                  setPlan((prev) => ({
-                    ...prev,
-                    contentElements: { ...prev.contentElements, attitude: e.target.value },
+                  updateActiveTask((t) => ({
+                    ...t,
+                    contentElements: { ...t.contentElements, attitude: e.target.value },
                   }))
                 }
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
@@ -1504,8 +1810,8 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={plan.taskDescription}
-                onChange={(e) => setPlan((prev) => ({ ...prev, taskDescription: e.target.value }))}
+                value={activeTask.taskDescription}
+                onChange={(e) => updateActiveTask((t) => ({ ...t, taskDescription: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed font-medium"
               />
             </div>
@@ -1515,14 +1821,14 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={plan.taskSteps}
-                onChange={(e) => setPlan((prev) => ({ ...prev, taskSteps: e.target.value }))}
+                value={activeTask.taskSteps}
+                onChange={(e) => updateActiveTask((t) => ({ ...t, taskSteps: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
               />
             </div>
           </div>
 
-          {/* AI Usage Policy (HWPX 수행평가 세부 계획 AI 활용 행) */}
+          {/* AI Usage Policy */}
           <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 p-4 space-y-2.5">
             <div className="text-xs font-extrabold text-[#1B365D]">
               AI 활용 기준 (공식 평가 계획서 'AI 활용' 항목)
@@ -1534,14 +1840,13 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  value={plan.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed}
+                  value={activeTask.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed}
                   onChange={(e) =>
-                    setPlan((prev) => ({
-                      ...prev,
+                    updateActiveTask((t) => ({
+                      ...t,
                       aiUsagePolicy: {
                         allowed: e.target.value,
-                        prohibited:
-                          prev.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited,
+                        prohibited: t.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited,
                       },
                     }))
                   }
@@ -1554,12 +1859,12 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </label>
                 <textarea
                   rows={2}
-                  value={plan.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited}
+                  value={activeTask.aiUsagePolicy?.prohibited ?? DEFAULT_AI_USAGE_POLICY.prohibited}
                   onChange={(e) =>
-                    setPlan((prev) => ({
-                      ...prev,
+                    updateActiveTask((t) => ({
+                      ...t,
                       aiUsagePolicy: {
-                        allowed: prev.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed,
+                        allowed: t.aiUsagePolicy?.allowed ?? DEFAULT_AI_USAGE_POLICY.allowed,
                         prohibited: e.target.value,
                       },
                     }))
@@ -1575,7 +1880,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
-              나. 4수준 채점 기준표 (정확하게 · 대체로 · 부분적으로 · 제한적으로)
+              [{activeTaskTab === 'written' ? '논술형' : '구술형'}] 4수준 채점 기준표 (정확하게 · 대체로 · 부분적으로 · 제한적으로)
             </h3>
             <div className="flex items-center gap-2">
               <span
@@ -1618,7 +1923,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {plan.rubric.map((row, idx) => (
+                {activeTask.rubric.map((row, idx) => (
                   <tr key={row.id} className="align-top">
                     <td className="p-2 border-r border-slate-200 bg-slate-50/60 space-y-1.5">
                       <input
@@ -1626,11 +1931,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                         value={row.element}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setPlan((prev) => ({
-                            ...prev,
-                            rubric: prev.rubric.map((r, i) =>
-                              i === idx ? { ...r, element: val } : r
-                            ),
+                          updateActiveTask((t) => ({
+                            ...t,
+                            rubric: t.rubric.map((r, i) => (i === idx ? { ...r, element: val } : r)),
                           }));
                         }}
                         className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-800"
@@ -1644,9 +1947,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                             value={row.points}
                             onChange={(e) => {
                               const val = Number(e.target.value) || 0;
-                              setPlan((prev) => ({
-                                ...prev,
-                                rubric: prev.rubric.map((r, i) =>
+                              updateActiveTask((t) => ({
+                                ...t,
+                                rubric: t.rubric.map((r, i) =>
                                   i === idx
                                     ? {
                                         ...r,
@@ -1661,13 +1964,13 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                           />
                           <span className="text-slate-500 font-semibold">점</span>
                         </div>
-                        {plan.rubric.length > 1 && (
+                        {activeTask.rubric.length > 1 && (
                           <button
                             type="button"
                             onClick={() =>
-                              setPlan((prev) => ({
-                                ...prev,
-                                rubric: prev.rubric.filter((_, i) => i !== idx),
+                              updateActiveTask((t) => ({
+                                ...t,
+                                rubric: t.rubric.filter((_, i) => i !== idx),
                               }))
                             }
                             className="no-print p-1 text-rose-500 hover:bg-rose-50 rounded"
@@ -1698,9 +2001,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                                 value={scores[colIdx]}
                                 onChange={(e) => {
                                   const nextVal = Number(e.target.value) || 0;
-                                  setPlan((prev) => ({
-                                    ...prev,
-                                    rubric: prev.rubric.map((r, i) => {
+                                  updateActiveTask((t) => ({
+                                    ...t,
+                                    rubric: t.rubric.map((r, i) => {
                                       if (i !== idx) return r;
                                       const base =
                                         r.levelScores && r.levelScores.length === 4
@@ -1721,9 +2024,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                             value={row[levelKey]}
                             onChange={(e) => {
                               const val = e.target.value;
-                              setPlan((prev) => ({
-                                ...prev,
-                                rubric: prev.rubric.map((r, i) =>
+                              updateActiveTask((t) => ({
+                                ...t,
+                                rubric: t.rubric.map((r, i) =>
                                   i === idx ? { ...r, [levelKey]: val } : r
                                 ),
                               }));
