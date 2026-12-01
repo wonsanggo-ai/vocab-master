@@ -1,0 +1,1508 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  FolderOpen,
+  Info,
+  KeyRound,
+  Loader2,
+  Mic,
+  PenTool,
+  Plus,
+  Printer,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import {
+  CURRICULUM_EXAMPLES,
+  CURRICULUM_SUBJECTS,
+  DAEGU_ASSESSMENT_PRINCIPLES,
+  DAEGU_COMPETENCIES,
+  DOMAIN_LABELS,
+  FORMAT_LABELS,
+  getGeneralRubricPreset,
+  type CurriculumExampleTemplate,
+} from '../data/curriculumData';
+import type {
+  AppSettings,
+  AssessmentDesignPlan,
+  AssessmentFormat,
+  CurriculumSubjectId,
+  LanguageDomain,
+  SchoolLevel,
+  VocabDeck,
+} from '../types';
+import {
+  buildAssessmentHtmlDocument,
+  buildAssessmentMarkdown,
+  GEMINI_API_KEY_STORAGE,
+  GEMINI_MODEL_STORAGE,
+  GEMINI_MODELS,
+  generateAssessmentPlanWithGemini,
+  testGeminiConnection,
+} from '../utils/geminiApi';
+
+const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
+
+interface AdminAssessmentViewProps {
+  decks: VocabDeck[];
+  settings: AppSettings;
+  showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+function loadSavedPlans(): AssessmentDesignPlan[] {
+  try {
+    const raw = localStorage.getItem(SAVED_PLANS_STORAGE);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as AssessmentDesignPlan[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function createInitialPlan(orgName: string): AssessmentDesignPlan {
+  const ex = CURRICULUM_EXAMPLES[0];
+  return {
+    ...ex.plan,
+    id: `plan-${Date.now()}`,
+    updatedAt: new Date().toISOString(),
+    schoolName: orgName || ex.plan.schoolName,
+    essentialQuestions: { ...ex.plan.essentialQuestions },
+    contentElements: { ...ex.plan.contentElements },
+    rubric: ex.plan.rubric.map((r) => ({ ...r })),
+    lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l })),
+  };
+}
+
+export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
+  decks,
+  settings,
+  showToast,
+}) => {
+  // Gemini API Key & Model state
+  const [apiKey, setApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [geminiModel, setGeminiModel] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GEMINI_MODEL_STORAGE) || GEMINI_MODELS[0].id;
+    } catch {
+      return GEMINI_MODELS[0].id;
+    }
+  });
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [apiPanelOpen, setApiPanelOpen] = useState(false);
+  const [isTestingApi, setIsTestingApi] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  // Auxiliary panels
+  const [showSavedDrawer, setShowSavedDrawer] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [savedPlans, setSavedPlans] = useState<AssessmentDesignPlan[]>(() => loadSavedPlans());
+
+  // Main plan state
+  const [plan, setPlan] = useState<AssessmentDesignPlan>(() =>
+    createInitialPlan(settings.orgName)
+  );
+  const [topicInput, setTopicInput] = useState('');
+  const [extraNotes, setExtraNotes] = useState('');
+  const [showAllDomainStandards, setShowAllDomainStandards] = useState(false);
+
+  const subject = CURRICULUM_SUBJECTS[plan.subjectId];
+
+  const matchingExamples = useMemo(
+    () => CURRICULUM_EXAMPLES.filter((ex) => ex.schoolLevel === plan.schoolLevel),
+    [plan.schoolLevel]
+  );
+
+  const visibleStandards = useMemo(() => {
+    if (showAllDomainStandards || plan.domain === 'integrated') {
+      return subject.standards;
+    }
+    return subject.standards.filter((s) => s.domain === plan.domain);
+  }, [subject, plan.domain, showAllDomainStandards]);
+
+  const totalRubricPoints = useMemo(
+    () => plan.rubric.reduce((sum, r) => sum + (Number(r.points) || 0), 0),
+    [plan.rubric]
+  );
+
+  const persistPlans = (next: AssessmentDesignPlan[]) => {
+    setSavedPlans(next);
+    try {
+      localStorage.setItem(SAVED_PLANS_STORAGE, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveApiKey = () => {
+    try {
+      if (apiKey.trim()) {
+        localStorage.setItem(GEMINI_API_KEY_STORAGE, apiKey.trim());
+      } else {
+        localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+      }
+      localStorage.setItem(GEMINI_MODEL_STORAGE, geminiModel);
+    } catch {
+      // ignore
+    }
+    showToast(
+      apiKey.trim()
+        ? 'Gemini API 키와 모델 설정이 이 브라우저에 저장되었습니다.'
+        : '저장된 Gemini API 키가 삭제되었습니다.',
+      'success'
+    );
+  };
+
+  const handleTestApi = async () => {
+    setIsTestingApi(true);
+    const res = await testGeminiConnection(apiKey, geminiModel);
+    setIsTestingApi(false);
+    showToast(res.message, res.ok ? 'success' : 'error');
+    if (res.ok) {
+      try {
+        localStorage.setItem(GEMINI_API_KEY_STORAGE, apiKey.trim());
+        localStorage.setItem(GEMINI_MODEL_STORAGE, geminiModel);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSchoolLevelChange = (nextLevel: SchoolLevel) => {
+    const nextSubjectId: CurriculumSubjectId =
+      nextLevel === 'middle' ? 'middle_english' : 'high_common1';
+    const nextSubject = CURRICULUM_SUBJECTS[nextSubjectId];
+    const defaultCodes = nextSubject.standards
+      .filter((s) => plan.domain === 'integrated' || s.domain === plan.domain)
+      .slice(0, 3)
+      .map((s) => s.code);
+
+    setPlan((prev) => ({
+      ...prev,
+      schoolLevel: nextLevel,
+      subjectId: nextSubjectId,
+      grade: nextSubject.defaultGrade,
+      achievementCodes: defaultCodes,
+      coreConcepts: nextSubject.coreConcepts.slice(0, 4),
+      commandTerms: nextSubject.commandTerms.slice(0, 3).map((c) => c.term),
+      rubric: getGeneralRubricPreset(prev.format, nextLevel),
+    }));
+  };
+
+  const handleSubjectChange = (nextSubjectId: CurriculumSubjectId) => {
+    const nextSubject = CURRICULUM_SUBJECTS[nextSubjectId];
+    const defaultCodes = nextSubject.standards
+      .filter((s) => plan.domain === 'integrated' || s.domain === plan.domain)
+      .slice(0, 3)
+      .map((s) => s.code);
+
+    setPlan((prev) => ({
+      ...prev,
+      schoolLevel: nextSubject.schoolLevel,
+      subjectId: nextSubjectId,
+      grade: nextSubject.defaultGrade,
+      achievementCodes: defaultCodes,
+    }));
+  };
+
+  const handleFormatChange = (nextFormat: AssessmentFormat) => {
+    setPlan((prev) => ({
+      ...prev,
+      format: nextFormat,
+      rubric: getGeneralRubricPreset(nextFormat, prev.schoolLevel),
+    }));
+  };
+
+  const handleLoadExample = (ex: CurriculumExampleTemplate) => {
+    setPlan({
+      ...ex.plan,
+      id: `plan-${Date.now()}`,
+      updatedAt: new Date().toISOString(),
+      schoolName: settings.orgName || ex.plan.schoolName,
+      essentialQuestions: { ...ex.plan.essentialQuestions },
+      contentElements: { ...ex.plan.contentElements },
+      rubric: ex.plan.rubric.map((r) => ({ ...r, id: `${r.id}-${Date.now()}` })),
+      lessonPlans: ex.plan.lessonPlans.map((l) => ({ ...l, id: `${l.id}-${Date.now()}` })),
+    });
+    setTopicInput(ex.plan.title);
+    showToast(`[${ex.label}] PDF 공식 예시를 불러왔습니다.`, 'success');
+  };
+
+  const toggleItem = (
+    field: 'competencies' | 'coreConcepts' | 'commandTerms' | 'achievementCodes',
+    value: string
+  ) => {
+    setPlan((prev) => {
+      const list = prev[field];
+      const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+      return { ...prev, [field]: next };
+    });
+  };
+
+  const handleGenerateWithAi = async () => {
+    if (!apiKey.trim()) {
+      setApiPanelOpen(true);
+      showToast('먼저 본인의 Gemini API 키를 입력해 주세요.', 'warning');
+      return;
+    }
+    if (plan.achievementCodes.length === 0) {
+      showToast('최소 1개 이상의 성취기준을 선택해 주세요.', 'warning');
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      const linkedDeck = plan.linkedDeckId
+        ? decks.find((d) => d.id === plan.linkedDeckId)
+        : undefined;
+      const linkedDeckWords = linkedDeck
+        ? linkedDeck.words.slice(0, 25).map((w) => `${w.word}(${w.meaning})`)
+        : undefined;
+
+      const generated = await generateAssessmentPlanWithGemini({
+        apiKey,
+        model: geminiModel,
+        schoolLevel: plan.schoolLevel,
+        subjectId: plan.subjectId,
+        schoolName: plan.schoolName,
+        grade: plan.grade,
+        domain: plan.domain,
+        format: plan.format,
+        topic: topicInput.trim() || plan.title,
+        unitName: plan.unitName,
+        competencies: plan.competencies,
+        coreConcepts: plan.coreConcepts,
+        commandTerms: plan.commandTerms,
+        achievementCodes: plan.achievementCodes,
+        linkedDeckWords,
+        extraNotes,
+      });
+
+      setPlan((prev) => ({
+        ...generated,
+        id: prev.id,
+        updatedAt: new Date().toISOString(),
+        linkedDeckId: prev.linkedDeckId,
+        rubric:
+          generated.rubric.length > 0
+            ? generated.rubric
+            : getGeneralRubricPreset(plan.format, plan.schoolLevel),
+      }));
+      showToast('Gemini AI가 대구미래역량교육과정 평가 설계서를 생성했습니다!', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'AI 평가 설계 생성 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleSavePlan = () => {
+    const nextPlan: AssessmentDesignPlan = {
+      ...plan,
+      updatedAt: new Date().toISOString(),
+    };
+    const exists = savedPlans.some((p) => p.id === nextPlan.id);
+    const nextList = exists
+      ? savedPlans.map((p) => (p.id === nextPlan.id ? nextPlan : p))
+      : [nextPlan, ...savedPlans];
+    persistPlans(nextList);
+    setPlan(nextPlan);
+    showToast(`"${nextPlan.title}" 설계서가 보관함에 저장되었습니다.`, 'success');
+  };
+
+  const handleSaveAsNewPlan = () => {
+    const nextPlan: AssessmentDesignPlan = {
+      ...plan,
+      id: `plan-${Date.now()}`,
+      updatedAt: new Date().toISOString(),
+    };
+    persistPlans([nextPlan, ...savedPlans]);
+    setPlan(nextPlan);
+    showToast(`"${nextPlan.title}" 새 사본으로 저장되었습니다.`, 'success');
+  };
+
+  const handleDeleteSavedPlan = (id: string) => {
+    if (!window.confirm('저장된 평가 설계서를 삭제하시겠습니까?')) return;
+    persistPlans(savedPlans.filter((p) => p.id !== id));
+    showToast('보관함에서 삭제되었습니다.', 'info');
+  };
+
+  const handleCopyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(buildAssessmentMarkdown(plan));
+      showToast('평가 설계서(마크다운)가 클립보드에 복사되었습니다.', 'success');
+    } catch {
+      showToast('클립보드 복사에 실패했습니다.', 'error');
+    }
+  };
+
+  const handleDownloadHtml = () => {
+    const html = buildAssessmentHtmlDocument(plan);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeTitle = (plan.title || '평가설계서').replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeTitle}_${subject.name}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('평가 설계서(.html) 파일을 다운로드했습니다. 한글/워드나 브라우저에서 바로 열 수 있습니다.', 'success');
+  };
+
+  const handleAddRubricRow = () => {
+    setPlan((prev) => ({
+      ...prev,
+      rubric: [
+        ...prev.rubric,
+        {
+          id: `rub-${Date.now()}`,
+          element: '새 평가 요소',
+          points: 20,
+          veryHigh: '과제 수행을 위해 해당 요소를 정확하게 활용한다.',
+          high: '과제 수행을 위해 해당 요소를 대체로 정확하게 활용한다.',
+          medium: '과제 수행을 위해 해당 요소를 부분적으로 활용한다.',
+          low: '과제 수행을 위해 해당 요소를 제한적으로 활용한다.',
+        },
+      ],
+    }));
+  };
+
+  const handleAddLessonRow = () => {
+    setPlan((prev) => ({
+      ...prev,
+      lessonPlans: [
+        ...prev.lessonPlans,
+        {
+          id: `lp-${Date.now()}`,
+          session: `${prev.lessonPlans.length + 1}차시`,
+          methods: '탐구학습, 형성평가',
+          focus: '[핵심 질문] / [학습 내용] / [형성평가 및 피드백 전략] / [개별화 전략]',
+        },
+      ],
+    }));
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {/* Top Banner */}
+      <section className="no-print bg-gradient-to-r from-[#1B365D] to-[#005596] text-white rounded-2xl p-6 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-bold text-sky-100">
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              대구미래역량교육과정 (2026.3.1 시행) 영어과
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+              AI 영어과 수행평가 설계 스튜디오
+            </h1>
+            <p className="text-xs sm:text-sm text-sky-100/90 max-w-2xl">
+              이해·표현 기능과 과목별 성취기준을 바탕으로 <strong>서답형(서논술형)</strong> 또는{' '}
+              <strong>구술형</strong> 평가를 설계하고, 교육과정 PDF 공식 예시를 불러오거나 본인의 Gemini API로
+              맞춤형 평가 계획서와 4수준 채점 기준표를 자동 생성할 수 있습니다.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setApiPanelOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                apiKey.trim()
+                  ? 'bg-emerald-500/20 border-emerald-300/60 text-emerald-50 hover:bg-emerald-500/30'
+                  : 'bg-amber-400/20 border-amber-200/70 text-amber-50 hover:bg-amber-400/30'
+              }`}
+            >
+              <KeyRound className="w-4 h-4" />
+              {apiKey.trim() ? 'Gemini API 연동됨' : 'Gemini API 키 설정'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSavedDrawer((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/15 hover:bg-white/25 border border-white/25 transition"
+            >
+              <FolderOpen className="w-4 h-4" />
+              보관함 ({savedPlans.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGuide((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/20 transition"
+            >
+              <Info className="w-4 h-4" />
+              총론·평가 원리
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Gemini API Key Settings Panel */}
+      {apiPanelOpen && (
+        <section className="no-print bg-white rounded-2xl border-2 border-[#005596]/30 shadow-xs p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-[#005596]" />
+              <h2 className="text-base font-extrabold text-[#1B365D]">
+                개인 Gemini API 키 연동 설정
+              </h2>
+            </div>
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-bold text-[#005596] hover:underline"
+            >
+              Google AI Studio에서 API 키 발급받기 ↗
+            </a>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            입력하신 API 키는 외부 서버로 전송되지 않고 <strong>현재 브라우저(localStorage)에만 저장</strong>되며,
+            평가 설계 생성 시 브라우저에서 Google Gemini API로 직접 호출됩니다. 공용 PC에서는 사용 후 키를 삭제해 주세요.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div className="md:col-span-6 relative">
+              <label className="block text-xs font-bold text-slate-700 mb-1">Gemini API Key</label>
+              <div className="relative">
+                <input
+                  type={showApiKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="w-full pr-10 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#005596]/30"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  aria-label="API 키 표시 전환"
+                >
+                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-xs font-bold text-slate-700 mb-1">Gemini 모델</label>
+              <select
+                value={geminiModel}
+                onChange={(e) => setGeminiModel(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-3 flex items-end gap-2">
+              <button
+                type="button"
+                disabled={isTestingApi}
+                onClick={handleTestApi}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#005596] text-[#005596] hover:bg-sky-50 text-xs font-bold disabled:opacity-50"
+              >
+                {isTestingApi ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                연결 테스트
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveApiKey}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#1B365D] text-white hover:bg-[#142947] text-xs font-bold"
+              >
+                <Save className="w-3.5 h-3.5" />
+                저장
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Daegu Curriculum Vision & Principles Guide */}
+      {showGuide && (
+        <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-extrabold text-[#1B365D]">
+              대구미래역량교육과정 총론 · 영어과 평가 핵심 원리
+            </h2>
+            <span className="text-xs text-slate-500">비전: 미래를 배운다 함께 성장한다</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            {DAEGU_ASSESSMENT_PRINCIPLES.map((p) => (
+              <div key={p.title} className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+                <div className="text-xs font-extrabold text-[#005596]">{p.title}</div>
+                <p className="text-xs text-slate-600 leading-relaxed">{p.desc}</p>
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {DAEGU_COMPETENCIES.map((c) => (
+              <div key={c.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[#1B365D]">{c.name}</span>
+                  <span className="text-[11px] text-slate-500">{c.mapped2022}</span>
+                </div>
+                <p className="text-slate-600">{c.description}</p>
+                <p className="text-[#005596] font-medium">영어과 구현: {c.englishImplementation}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Saved Plans Drawer */}
+      {showSavedDrawer && (
+        <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 space-y-3">
+          <h2 className="text-base font-extrabold text-[#1B365D]">내 평가 설계 보관함</h2>
+          {savedPlans.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">
+              저장된 평가 설계서가 아직 없습니다. 아래에서 설계를 완료한 뒤 &ldquo;보관함에 저장&rdquo;을 눌러 보세요.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {savedPlans.map((sp) => {
+                const sub = CURRICULUM_SUBJECTS[sp.subjectId];
+                return (
+                  <div
+                    key={sp.id}
+                    className="rounded-xl border border-slate-200 p-3.5 flex flex-col justify-between gap-2 hover:border-[#005596]/50 transition"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-sky-50 text-[#005596] text-[11px] font-bold">
+                          {sub.schoolLabel} · {sub.name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold">
+                          {sp.format === 'written' ? '서답형(서논술형)' : '구술형'}
+                        </span>
+                      </div>
+                      <div className="text-sm font-extrabold text-slate-800">{sp.title}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {sp.unitName} · {new Date(sp.updatedAt).toLocaleString('ko-KR')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlan(sp);
+                          setShowSavedDrawer(false);
+                          showToast(`"${sp.title}" 설계서를 불러왔습니다.`, 'success');
+                        }}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#1B365D] text-white text-xs font-bold hover:bg-[#142947]"
+                      >
+                        불러오기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSavedPlan(sp.id)}
+                        className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                        aria-label="삭제"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* STEP 1: Curriculum & Assessment Configuration */}
+      <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 sm:p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-[#1B365D]">
+              1단계 · 학교급·과목·기능·평가 유형 및 성취기준 선택
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {subject.noticeRef} · {subject.vocabGuideline}
+            </p>
+          </div>
+        </div>
+
+        {/* School Level, Subject, Domain, Format */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* School Level */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">학교급</label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['middle', 'high'] as SchoolLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => handleSchoolLevelChange(lvl)}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-extrabold border transition ${
+                    plan.schoolLevel === lvl
+                      ? 'bg-[#1B365D] text-white border-[#1B365D] shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {lvl === 'middle' ? '중학교' : '고등학교'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Subject */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">과목</label>
+            <select
+              value={plan.subjectId}
+              onChange={(e) => handleSubjectChange(e.target.value as CurriculumSubjectId)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white text-slate-800"
+            >
+              {plan.schoolLevel === 'middle' ? (
+                <option value="middle_english">중학교 영어 (1~3학년)</option>
+              ) : (
+                <>
+                  <option value="high_common1">고등학교 공통영어1</option>
+                  <option value="high_common2">고등학교 공통영어2</option>
+                </>
+              )}
+            </select>
+          </div>
+
+          {/* Language Domain */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">이해 / 표현 기능</label>
+            <select
+              value={plan.domain}
+              onChange={(e) =>
+                setPlan((prev) => ({ ...prev, domain: e.target.value as LanguageDomain }))
+              }
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white text-slate-800"
+            >
+              {(Object.keys(DOMAIN_LABELS) as LanguageDomain[]).map((dom) => (
+                <option key={dom} value={dom}>
+                  {DOMAIN_LABELS[dom].label} — {DOMAIN_LABELS[dom].sub}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Assessment Format */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">평가 유형 (택 1)</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleFormatChange('written')}
+                className={`inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-xs font-extrabold border transition ${
+                  plan.format === 'written'
+                    ? 'bg-[#005596] text-white border-[#005596] shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                서답형(서논술)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleFormatChange('oral')}
+                className={`inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-xs font-extrabold border transition ${
+                  plan.format === 'oral'
+                    ? 'bg-[#005596] text-white border-[#005596] shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+                구술형
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Official PDF Examples Quick Loader */}
+        <div className="rounded-xl bg-sky-50/70 border border-sky-200 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1B365D]">
+              <BookOpen className="w-4 h-4 text-[#005596]" />
+              <span>
+                교육과정 PDF 공식 설계 예시 불러오기 ({subject.schoolLabel} 맞춤형 우선 표시)
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              예시를 불러온 뒤 항목을 자유롭게 수정하거나 AI로 새 주제에 맞게 재구성할 수 있습니다.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {matchingExamples.map((ex) => (
+              <button
+                key={ex.id}
+                type="button"
+                onClick={() => handleLoadExample(ex)}
+                className="text-left bg-white hover:bg-sky-50 border border-sky-200/90 hover:border-[#005596] rounded-xl p-3 transition group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#1B365D] group-hover:text-[#005596]">
+                    {ex.label}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-100 text-[#005596] text-[10px] font-bold shrink-0">
+                    {ex.badge}
+                  </span>
+                </div>
+                <div className="text-xs font-bold text-slate-800 mt-1">
+                  예시 과제: {ex.plan.title} ({ex.plan.unitName})
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 truncate">{ex.sourceNote}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Achievement Standards Selector */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-extrabold text-slate-700">
+              과목별 성취기준 선택 ({plan.achievementCodes.length}개 선택됨)
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowAllDomainStandards((v) => !v)}
+              className="text-[11px] font-bold text-[#005596] hover:underline"
+            >
+              {showAllDomainStandards ? '선택 영역 성취기준만 보기' : '이해·표현 전체 성취기준 보기'}
+            </button>
+          </div>
+          <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50/40">
+            {visibleStandards.map((st) => {
+              const checked = plan.achievementCodes.includes(st.code);
+              return (
+                <label
+                  key={st.code}
+                  className={`flex items-start gap-2.5 px-3.5 py-2.5 cursor-pointer transition text-xs ${
+                    checked ? 'bg-sky-50/90' : 'hover:bg-white'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleItem('achievementCodes', st.code)}
+                    className="mt-0.5 rounded border-slate-300 text-[#005596]"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-extrabold text-[#1B365D]">{st.code}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          st.domain === 'reception'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-indigo-100 text-indigo-800'
+                        }`}
+                      >
+                        {st.domain === 'reception' ? '이해' : '표현'}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600 text-[10px] font-semibold">
+                        {st.category}
+                      </span>
+                      {st.concepts.map((c) => (
+                        <span
+                          key={c}
+                          className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-medium"
+                        >
+                          #{c}
+                        </span>
+                      ))}
+                    </div>
+                    <p className="text-slate-700 mt-0.5">{st.text}</p>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Competencies, Core Concepts, Command Terms */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">대구미래역량 (복수 선택)</label>
+            <div className="flex flex-wrap gap-1.5">
+              {DAEGU_COMPETENCIES.map((c) => {
+                const active = plan.competencies.includes(c.name);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => toggleItem('competencies', c.name)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      active
+                        ? 'bg-[#1B365D] text-white border-[#1B365D]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {c.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">영어과 핵심 개념</label>
+            <div className="flex flex-wrap gap-1.5">
+              {subject.coreConcepts.map((concept) => {
+                const active = plan.coreConcepts.includes(concept);
+                return (
+                  <button
+                    key={concept}
+                    type="button"
+                    onClick={() => toggleItem('coreConcepts', concept)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                      active
+                        ? 'bg-[#005596] text-white border-[#005596]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {concept}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">수행 지시어</label>
+            <div className="flex flex-wrap gap-1.5">
+              {subject.commandTerms.map((ct) => {
+                const active = plan.commandTerms.includes(ct.term);
+                return (
+                  <button
+                    key={ct.term}
+                    type="button"
+                    title={ct.definition}
+                    onClick={() => toggleItem('commandTerms', ct.term)}
+                    className={`px-2 py-1 rounded-lg text-xs font-semibold border transition ${
+                      active
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {ct.term}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* AI Generation Prompt Inputs */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                평가 주제 / 과제 아이디어
+              </label>
+              <input
+                type="text"
+                value={topicInput}
+                onChange={(e) => setTopicInput(e.target.value)}
+                placeholder="예: 기후변화 실천 캠페인 영어 에세이 / 대구 명소 소개 발표"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                VocabMaster 단어장 연계 (선택)
+              </label>
+              <select
+                value={plan.linkedDeckId || ''}
+                onChange={(e) =>
+                  setPlan((prev) => ({ ...prev, linkedDeckId: e.target.value || undefined }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+              >
+                <option value="">연계 안 함</option>
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.words.length}단어)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                AI 추가 요청사항 (선택)
+              </label>
+              <input
+                type="text"
+                value={extraNotes}
+                onChange={(e) => setExtraNotes(e.target.value)}
+                placeholder="예: 중1 수준, GRASPS 포함, 6차시 분량으로 설계"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPlan((prev) => ({
+                  ...prev,
+                  rubric: getGeneralRubricPreset(prev.format, prev.schoolLevel),
+                }));
+                showToast(
+                  `${subject.schoolLabel} ${FORMAT_LABELS[plan.format].label} 일반적 채점 기준표를 적용했습니다.`,
+                  'info'
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              PDF 일반적 채점 기준표 적용
+            </button>
+
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={handleGenerateWithAi}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#1B365D] to-[#005596] hover:opacity-95 text-white text-xs sm:text-sm font-extrabold shadow-sm disabled:opacity-60 transition"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Gemini AI가 평가 설계서를 작성 중...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  Gemini AI로 평가 설계서 자동 생성
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* STEP 2: Editable Assessment Design Plan Document */}
+      <section className="assessment-print-area bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 sm:p-7 space-y-6">
+        {/* Document Header + Export Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b-2 border-[#1B365D] pb-4">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <FileText className="w-5 h-5 text-[#005596] no-print" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#1B365D]">
+                2단계 · 교수·학습 및 평가 운영 계획 설계서
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-sky-100 text-[#005596] text-xs font-bold">
+                {subject.schoolLabel} {subject.name}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-xs font-bold">
+                {FORMAT_LABELS[plan.format].label}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 no-print">
+              아래 모든 항목은 직접 클릭하여 학교 실정에 맞게 자유롭게 수정할 수 있습니다.
+            </p>
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleSavePlan}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1B365D] text-white hover:bg-[#142947] text-xs font-bold"
+            >
+              <Save className="w-3.5 h-3.5" />
+              저장
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAsNewPlan}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+            >
+              사본 저장
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyMarkdown}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              복사
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadHtml}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#005596] text-[#005596] bg-sky-50 hover:bg-sky-100 text-xs font-bold"
+            >
+              <Download className="w-3.5 h-3.5" />
+              문서 다운로드
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              인쇄/PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Basic Meta Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">학교명</label>
+            <input
+              type="text"
+              value={plan.schoolName}
+              onChange={(e) => setPlan((prev) => ({ ...prev, schoolName: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">대상 학년</label>
+            <input
+              type="text"
+              value={plan.grade}
+              onChange={(e) => setPlan((prev) => ({ ...prev, grade: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">수행평가명</label>
+            <input
+              type="text"
+              value={plan.title}
+              onChange={(e) => setPlan((prev) => ({ ...prev, title: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-extrabold text-[#1B365D]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">단원명</label>
+            <input
+              type="text"
+              value={plan.unitName}
+              onChange={(e) => setPlan((prev) => ({ ...prev, unitName: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800"
+            />
+          </div>
+        </div>
+
+        {/* Section A: Learning Goals & Assessment Plan */}
+        <div className="space-y-4">
+          <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
+            가. 학습목표 및 수행평가 세부 계획
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                2022 개정 영어과 핵심 아이디어
+              </label>
+              <textarea
+                rows={3}
+                value={plan.coreIdeas2022}
+                onChange={(e) => setPlan((prev) => ({ ...prev, coreIdeas2022: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                재구성된 핵심 아이디어 (개념 일반화)
+              </label>
+              <textarea
+                rows={3}
+                value={plan.reconstructedCoreIdeas}
+                onChange={(e) =>
+                  setPlan((prev) => ({ ...prev, reconstructedCoreIdeas: e.target.value }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+          </div>
+
+          {/* Essential Questions */}
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+            <div className="text-xs font-extrabold text-[#1B365D]">핵심 질문 (탐구의 출발점)</div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  [사실적 질문]
+                </label>
+                <textarea
+                  rows={2}
+                  value={plan.essentialQuestions.factual}
+                  onChange={(e) =>
+                    setPlan((prev) => ({
+                      ...prev,
+                      essentialQuestions: { ...prev.essentialQuestions, factual: e.target.value },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  [개념적 질문]
+                </label>
+                <textarea
+                  rows={2}
+                  value={plan.essentialQuestions.conceptual}
+                  onChange={(e) =>
+                    setPlan((prev) => ({
+                      ...prev,
+                      essentialQuestions: {
+                        ...prev.essentialQuestions,
+                        conceptual: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  [토론적 / 논쟁적 질문]
+                </label>
+                <textarea
+                  rows={2}
+                  value={plan.essentialQuestions.debatable}
+                  onChange={(e) =>
+                    setPlan((prev) => ({
+                      ...prev,
+                      essentialQuestions: { ...prev.essentialQuestions, debatable: e.target.value },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Content Elements */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                학습 내용 요소 — 지식·이해
+              </label>
+              <textarea
+                rows={4}
+                value={plan.contentElements.knowledge}
+                onChange={(e) =>
+                  setPlan((prev) => ({
+                    ...prev,
+                    contentElements: { ...prev.contentElements, knowledge: e.target.value },
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                학습 내용 요소 — 과정·기능
+              </label>
+              <textarea
+                rows={4}
+                value={plan.contentElements.process}
+                onChange={(e) =>
+                  setPlan((prev) => ({
+                    ...prev,
+                    contentElements: { ...prev.contentElements, process: e.target.value },
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                학습 내용 요소 — 가치·태도
+              </label>
+              <textarea
+                rows={4}
+                value={plan.contentElements.attitude}
+                onChange={(e) =>
+                  setPlan((prev) => ({
+                    ...prev,
+                    contentElements: { ...prev.contentElements, attitude: e.target.value },
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+          </div>
+
+          {/* Performance Task */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                수행과제 및 평가 문항 (실제적 맥락 / GRASPS)
+              </label>
+              <textarea
+                rows={4}
+                value={plan.taskDescription}
+                onChange={(e) => setPlan((prev) => ({ ...prev, taskDescription: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed font-medium"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                단계별 수행 절차
+              </label>
+              <textarea
+                rows={4}
+                value={plan.taskSteps}
+                onChange={(e) => setPlan((prev) => ({ ...prev, taskSteps: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Section B: 4-Level Rubric */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
+              나. 4수준 채점 기준표 (정확하게 · 대체로 · 부분적으로 · 제한적으로)
+            </h3>
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded-full text-xs font-extrabold ${
+                  totalRubricPoints === 100
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                총 배점: {totalRubricPoints}점 {totalRubricPoints !== 100 && '(100점 권장)'}
+              </span>
+              <button
+                type="button"
+                onClick={handleAddRubricRow}
+                className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                요소 추가
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-xs border-collapse min-w-[760px]">
+              <thead>
+                <tr className="bg-slate-100 text-[#1B365D] font-extrabold">
+                  <th className="p-2.5 border-b border-r border-slate-200 w-40 text-left">
+                    평가 요소 / 배점
+                  </th>
+                  <th className="p-2.5 border-b border-r border-slate-200 text-left">
+                    매우 높음 (정확하게)
+                  </th>
+                  <th className="p-2.5 border-b border-r border-slate-200 text-left">
+                    높음 (대체로)
+                  </th>
+                  <th className="p-2.5 border-b border-r border-slate-200 text-left">
+                    보통 (부분적으로)
+                  </th>
+                  <th className="p-2.5 border-b border-slate-200 text-left">낮음 (제한적으로)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {plan.rubric.map((row, idx) => (
+                  <tr key={row.id} className="align-top">
+                    <td className="p-2 border-r border-slate-200 bg-slate-50/60 space-y-1.5">
+                      <input
+                        type="text"
+                        value={row.element}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPlan((prev) => ({
+                            ...prev,
+                            rubric: prev.rubric.map((r, i) =>
+                              i === idx ? { ...r, element: val } : r
+                            ),
+                          }));
+                        }}
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-800"
+                      />
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={row.points}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setPlan((prev) => ({
+                                ...prev,
+                                rubric: prev.rubric.map((r, i) =>
+                                  i === idx ? { ...r, points: val } : r
+                                ),
+                              }));
+                            }}
+                            className="w-16 px-2 py-1 rounded-lg border border-slate-200 bg-white font-bold text-center"
+                          />
+                          <span className="text-slate-500 font-semibold">점</span>
+                        </div>
+                        {plan.rubric.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPlan((prev) => ({
+                                ...prev,
+                                rubric: prev.rubric.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="no-print p-1 text-rose-500 hover:bg-rose-50 rounded"
+                            aria-label="평가 요소 삭제"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    {(['veryHigh', 'high', 'medium', 'low'] as const).map((levelKey, colIdx) => (
+                      <td
+                        key={levelKey}
+                        className={`p-2 ${colIdx < 3 ? 'border-r border-slate-200' : ''}`}
+                      >
+                        <textarea
+                          rows={4}
+                          value={row[levelKey]}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlan((prev) => ({
+                              ...prev,
+                              rubric: prev.rubric.map((r, i) =>
+                                i === idx ? { ...r, [levelKey]: val } : r
+                              ),
+                            }));
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs leading-relaxed resize-y"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Section C: Lesson-Assessment Alignment Plan */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#005596] border-l-4 border-[#005596] pl-2.5">
+              다. 차시별 교수·학습-평가 연계 계획 (수업·평가 일체화)
+            </h3>
+            <button
+              type="button"
+              onClick={handleAddLessonRow}
+              className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              차시 추가
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-xs border-collapse min-w-[680px]">
+              <thead>
+                <tr className="bg-slate-100 text-[#1B365D] font-extrabold">
+                  <th className="p-2.5 border-b border-r border-slate-200 w-28 text-center">차시</th>
+                  <th className="p-2.5 border-b border-r border-slate-200 w-48 text-left">
+                    평가 유형 및 수업 방법
+                  </th>
+                  <th className="p-2.5 border-b border-slate-200 text-left">
+                    수업·평가 연계 주안점 (형성평가 · 피드백 · 개별화 전략)
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {plan.lessonPlans.map((lp, idx) => (
+                  <tr key={lp.id} className="align-top">
+                    <td className="p-2 border-r border-slate-200 bg-slate-50/60 space-y-1.5">
+                      <input
+                        type="text"
+                        value={lp.session}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPlan((prev) => ({
+                            ...prev,
+                            lessonPlans: prev.lessonPlans.map((item, i) =>
+                              i === idx ? { ...item, session: val } : item
+                            ),
+                          }));
+                        }}
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white font-bold text-center"
+                      />
+                      {plan.lessonPlans.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPlan((prev) => ({
+                              ...prev,
+                              lessonPlans: prev.lessonPlans.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="no-print w-full inline-flex items-center justify-center gap-1 py-1 text-[11px] text-rose-500 hover:bg-rose-50 rounded"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          삭제
+                        </button>
+                      )}
+                    </td>
+                    <td className="p-2 border-r border-slate-200">
+                      <textarea
+                        rows={3}
+                        value={lp.methods}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPlan((prev) => ({
+                            ...prev,
+                            lessonPlans: prev.lessonPlans.map((item, i) =>
+                              i === idx ? { ...item, methods: val } : item
+                            ),
+                          }));
+                        }}
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </td>
+                    <td className="p-2">
+                      <textarea
+                        rows={3}
+                        value={lp.focus}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPlan((prev) => ({
+                            ...prev,
+                            lessonPlans: prev.lessonPlans.map((item, i) =>
+                              i === idx ? { ...item, focus: val } : item
+                            ),
+                          }));
+                        }}
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs leading-relaxed"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

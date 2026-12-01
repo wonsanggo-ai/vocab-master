@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
+  ClipboardCheck,
   FileSpreadsheet,
   GraduationCap,
   Layers,
@@ -14,6 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AdminAssessmentView } from './components/AdminAssessmentView';
 import { AdminResourcesView } from './components/AdminResourcesView';
 import { AdminStatsView } from './components/AdminStatsView';
 import { AdminStudentsView } from './components/AdminStudentsView';
@@ -898,13 +900,14 @@ export default function App() {
     { id: 'dashboard', label: '교사 대시보드', icon: LayoutDashboard },
     { id: 'resources', label: '단어장 리소스', icon: FileSpreadsheet },
     { id: 'students', label: '학생 관리', icon: Users },
+    { id: 'assessment', label: '평가 설계', icon: ClipboardCheck },
     { id: 'stats', label: '통계 · 설정', icon: BarChart3 },
   ];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F7FA] text-[#1E293B]">
       {/* Toast Stack */}
-      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
+      <div className="no-print fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
         {toasts.map((t) => {
           const colors = {
             success: 'bg-emerald-600 text-white',
@@ -934,7 +937,7 @@ export default function App() {
       ) : (
         <>
           {/* Sticky Header */}
-          <header className="sticky top-0 z-40 bg-white border-b-2 border-[#1B365D] shadow-xs">
+          <header className="no-print sticky top-0 z-40 bg-white border-b-2 border-[#1B365D] shadow-xs">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
               <button
                 type="button"
@@ -1234,6 +1237,13 @@ export default function App() {
                     showToast={showToast}
                   />
                 )}
+                {adminTab === 'assessment' && (
+                  <AdminAssessmentView
+                    decks={decks}
+                    settings={settings}
+                    showToast={showToast}
+                  />
+                )}
                 {adminTab === 'stats' && (
                   <AdminStatsView
                     students={students}
@@ -1250,7 +1260,7 @@ export default function App() {
             )}
           </main>
 
-          <footer className="border-t border-[#DCE1E7] bg-white py-4 px-4 text-center text-xs text-slate-500">
+          <footer className="no-print border-t border-[#DCE1E7] bg-white py-4 px-4 text-center text-xs text-slate-500">
             <strong>VocabMaster</strong> · {settings.orgName} · 범용 영어 단어 학습 플랫폼
           </footer>
         </>

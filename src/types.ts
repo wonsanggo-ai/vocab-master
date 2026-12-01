@@ -75,7 +75,71 @@ export type Session =
   | null;
 
 export type StudentTab = 'decks' | 'study' | 'quiz' | 'ranking';
-export type AdminTab = 'dashboard' | 'resources' | 'students' | 'stats';
+export type AdminTab = 'dashboard' | 'resources' | 'students' | 'assessment' | 'stats';
+
+export type SchoolLevel = 'middle' | 'high';
+export type CurriculumSubjectId = 'middle_english' | 'high_common1' | 'high_common2';
+export type LanguageDomain = 'reception' | 'production' | 'integrated';
+export type AssessmentFormat = 'written' | 'oral';
+
+export interface AchievementStandard {
+  code: string;
+  domain: 'reception' | 'production';
+  text: string;
+  concepts: string[];
+  category: '지식·이해' | '과정·기능' | '가치·태도';
+}
+
+export interface RubricCriterion {
+  id: string;
+  element: string;
+  points: number;
+  veryHigh: string;
+  high: string;
+  medium: string;
+  low: string;
+}
+
+export interface LessonPlanRow {
+  id: string;
+  session: string;
+  methods: string;
+  focus: string;
+}
+
+export interface AssessmentDesignPlan {
+  id: string;
+  updatedAt: string;
+  schoolLevel: SchoolLevel;
+  subjectId: CurriculumSubjectId;
+  schoolName: string;
+  grade: string;
+  domain: LanguageDomain;
+  format: AssessmentFormat;
+  title: string;
+  unitName: string;
+  competencies: string[];
+  coreConcepts: string[];
+  commandTerms: string[];
+  achievementCodes: string[];
+  coreIdeas2022: string;
+  reconstructedCoreIdeas: string;
+  essentialQuestions: {
+    factual: string;
+    conceptual: string;
+    debatable: string;
+  };
+  contentElements: {
+    knowledge: string;
+    process: string;
+    attitude: string;
+  };
+  taskDescription: string;
+  taskSteps: string;
+  rubric: RubricCriterion[];
+  lessonPlans: LessonPlanRow[];
+  linkedDeckId?: string;
+}
 
 export interface ParsedWordRow {
   deckName: string;

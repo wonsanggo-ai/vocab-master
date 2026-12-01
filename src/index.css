@@ -111,3 +111,27 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .assessment-print-area {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+    break-inside: auto;
+  }
+
+  .assessment-print-area textarea,
+  .assessment-print-area input {
+    border-color: #cbd5e1 !important;
+    background: #ffffff !important;
+  }
+}
