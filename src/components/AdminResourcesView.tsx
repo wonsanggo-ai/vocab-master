@@ -7,9 +7,7 @@ import {
   Link2,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
-  Share2,
   Trash2,
   Upload,
   X,
@@ -19,7 +17,6 @@ import type { AppSettings, ParsedWordRow, VocabDeck, VocabWord } from '../types'
 import {
   downloadCsvFile,
   getDeckUnits,
-  getGoogleSheetId,
   normalizeGoogleSheetCsvUrl,
   parseWordRowsFromText,
 } from '../utils/helpers';
@@ -37,10 +34,7 @@ interface WordFormState {
 interface AdminResourcesViewProps {
   decks: VocabDeck[];
   settings: AppSettings;
-  isSyncingSheet: boolean;
   onImportWords: (rows: ParsedWordRow[], sourceLabel: string) => void;
-  onSaveLiveSheetUrl: (url: string) => Promise<void>;
-  onSyncLiveSheetNow: () => Promise<void>;
   onAddWord: (deckId: string, wordData: WordFormState) => void;
   onUpdateWord: (deckId: string, wordId: string, wordData: WordFormState) => void;
   onDeleteWord: (deckId: string, wordId: string) => void;
@@ -58,17 +52,13 @@ const SAMPLE_TSV = [
 export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
   decks,
   settings,
-  isSyncingSheet,
   onImportWords,
-  onSaveLiveSheetUrl,
-  onSyncLiveSheetNow,
   onAddWord,
   onUpdateWord,
   onDeleteWord,
   onDeleteDeck,
   showToast,
 }) => {
-  const [liveUrlInput, setLiveUrlInput] = useState(settings.liveWordsSheetUrl || '');
   const [sheetUrl, setSheetUrl] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [previewRows, setPreviewRows] = useState<ParsedWordRow[]>([]);
@@ -171,33 +161,6 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
     });
   };
 
-  const shareableClassLink = (() => {
-    const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || liveUrlInput);
-    const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || '');
-    if (!normWords && !normStudents) return '';
-    const sameSheet =
-      normWords && normStudents && getGoogleSheetId(normWords) && getGoogleSheetId(normWords) === getGoogleSheetId(normStudents);
-    const params = new URLSearchParams();
-    if (normWords) params.set('sheet', normWords);
-    if (normStudents && !sameSheet) params.set('students', normStudents);
-    if (settings.orgName) params.set('org', settings.orgName);
-    return `${base}?${params.toString()}`;
-  })();
-
-  const handleCopyShareLink = async () => {
-    if (!shareableClassLink) {
-      showToast('먼저 구글 스프레드시트 URL을 연동해 주세요.', 'warning');
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(shareableClassLink);
-      showToast('학생 배포용 실시간 연동 링크가 복사되었습니다!', 'success');
-    } catch {
-      showToast('클립보드 복사에 실패했습니다.', 'error');
-    }
-  };
-
   const handleDownloadTemplate = () => {
     downloadCsvFile('VocabMaster_단어장_템플릿.csv', [
       ['단어장명', '레벨', '단원', '영단어', '발음기호', '품사', '뜻', '영어예문', '한글해석', '뱃지이름', '학교명', '학교로고URL'],
@@ -283,73 +246,6 @@ export const AdminResourcesView: React.FC<AdminResourcesViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      {/* Live Auto-Sync Card */}
-      <section className="bg-gradient-to-r from-[#0F2C59] via-[#1B365D] to-[#005596] rounded-2xl p-6 text-white shadow-md space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="text-[11px] font-extrabold tracking-[0.16em] uppercase text-sky-200 mb-1">
-              LIVE GOOGLE SHEETS AUTO-SYNC
-            </div>
-            <h2 className="text-xl sm:text-2xl font-extrabold">
-              통합 구글 시트 실시간 자동 연동 (단어장 + 학생명렬)
-            </h2>
-            <p className="text-sky-100 text-xs sm:text-sm mt-1">
-              <strong>단어장</strong> 탭과 <strong>학생명렬</strong> 탭이 함께 들어 있는 구글 시트 URL 하나만 연결하면,
-              시트를 수정할 때마다 <strong>단어장·학교명·학생 명렬이 모두 자동으로 반영</strong>됩니다.
-            </p>
-          </div>
-          {settings.liveWordsSheetUrl && (
-            <button
-              type="button"
-              disabled={isSyncingSheet}
-              onClick={() => onSyncLiveSheetNow()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white shrink-0 disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-              {isSyncingSheet ? '동기화 중...' : '지금 시트 최신화'}
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={liveUrlInput}
-            onChange={(e) => setLiveUrlInput(e.target.value)}
-            placeholder="구글 시트 URL 또는 웹 게시 CSV 링크 붙여넣기..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
-          />
-          <button
-            type="button"
-            disabled={isSyncingSheet}
-            onClick={() => onSaveLiveSheetUrl(liveUrlInput)}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
-          >
-            실시간 연동 저장 &amp; 불러오기
-          </button>
-        </div>
-
-        {shareableClassLink && (
-          <div className="p-3.5 rounded-xl bg-white/10 border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1">
-                <Share2 className="w-3.5 h-3.5" /> 학생 배포용 자동 연동 링크 (이 링크를 공유하세요)
-              </div>
-              <div className="text-xs font-mono text-white/90 truncate mt-0.5">
-                {shareableClassLink}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#1B365D] hover:bg-sky-50 text-xs font-extrabold shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" /> 학급 링크 복사
-            </button>
-          </div>
-        )}
-      </section>
-
       <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>

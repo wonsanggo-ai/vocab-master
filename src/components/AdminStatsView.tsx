@@ -23,6 +23,8 @@ interface AdminStatsViewProps {
   settings: AppSettings;
   isSyncingSheet: boolean;
   onUpdateSettings: (next: AppSettings) => void;
+  onSaveLiveSheetUrl: (url: string) => Promise<void>;
+  onSyncLiveSheetNow: () => Promise<void>;
   onSaveLiveStudentsSheetUrl: (url: string) => Promise<void>;
   onSyncLiveStudentsNow: () => Promise<void>;
   onResetAllData: () => void;
@@ -35,11 +37,14 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   settings,
   isSyncingSheet,
   onUpdateSettings,
+  onSaveLiveSheetUrl,
+  onSyncLiveSheetNow,
   onSaveLiveStudentsSheetUrl,
   onSyncLiveStudentsNow,
   onResetAllData,
   showToast,
 }) => {
+  const [liveWordsUrl, setLiveWordsUrl] = useState(settings.liveWordsSheetUrl || '');
   const [liveStudentUrl, setLiveStudentUrl] = useState(settings.liveStudentsSheetUrl || '');
   const [orgName, setOrgName] = useState(settings.orgName);
   const [orgLogo, setOrgLogo] = useState(settings.orgLogo || '');
@@ -55,13 +60,14 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   useEffect(() => {
     setOrgName(settings.orgName);
     setOrgLogo(settings.orgLogo || '');
+    setLiveWordsUrl(settings.liveWordsSheetUrl || '');
     setLiveStudentUrl(settings.liveStudentsSheetUrl || '');
-  }, [settings.orgName, settings.orgLogo, settings.liveStudentsSheetUrl]);
+  }, [settings.orgName, settings.orgLogo, settings.liveWordsSheetUrl, settings.liveStudentsSheetUrl]);
 
   const shareableClassLink = (() => {
     const base =
       typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || '');
+    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || liveWordsUrl);
     const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || liveStudentUrl);
     if (!normWords && !normStudents) return '';
     const sameSheet =
@@ -172,51 +178,83 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
         </div>
       </section>
 
-      {/* Google Sheet Student Roster Live Auto-Sync */}
-      <section className="bg-gradient-to-r from-[#0F2C59] via-[#1B365D] to-[#005596] rounded-2xl p-6 text-white shadow-md space-y-4">
+      {/* Unified Google Sheets Live Auto-Sync (Words + Student Roster) */}
+      <section className="bg-gradient-to-r from-[#0F2C59] via-[#1B365D] to-[#005596] rounded-2xl p-6 text-white shadow-md space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <div className="text-[11px] font-extrabold tracking-[0.16em] uppercase text-sky-200 mb-1">
-              LIVE STUDENT ROSTER SYNC
+              LIVE GOOGLE SHEETS AUTO-SYNC
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold">
-              구글 시트 학생 명렬 실시간 자동 연동
+              통합 구글 시트 실시간 자동 연동 (단어장 + 학생명렬)
             </h2>
             <p className="text-sky-100 text-xs sm:text-sm mt-1">
-              통합 마스터 구글 시트의 <strong>학생명렬</strong> 탭(
-              <code>학생아이디, 이름, 학년, 반, 비밀번호</code>)이 기본 연동되어 있습니다.
-              원하면 별도의 학생 명렬 시트 URL로 변경할 수도 있습니다.
+              <strong>단어장</strong> 탭과 <strong>학생명렬</strong> 탭이 함께 들어 있는 통합 구글 시트 URL 하나만 연결하면,
+              시트를 수정할 때마다 <strong>단어장·학교명·학생 명렬이 모두 자동으로 반영</strong>됩니다.
             </p>
           </div>
-          {settings.liveStudentsSheetUrl && (
+          {(settings.liveWordsSheetUrl || settings.liveStudentsSheetUrl) && (
             <button
               type="button"
               disabled={isSyncingSheet}
-              onClick={() => onSyncLiveStudentsNow()}
+              onClick={async () => {
+                if (settings.liveWordsSheetUrl) await onSyncLiveSheetNow();
+                if (settings.liveStudentsSheetUrl) await onSyncLiveStudentsNow();
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white shrink-0 disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-              {isSyncingSheet ? '동기화 중...' : '지금 명렬 최신화'}
+              {isSyncingSheet ? '동기화 중...' : '지금 전체 시트 최신화'}
             </button>
           )}
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={liveStudentUrl}
-            onChange={(e) => setLiveStudentUrl(e.target.value)}
-            placeholder="학생 명렬 구글 시트 링크 붙여넣기 (링크가 있는 모든 사용자 보기)..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
-          />
-          <button
-            type="button"
-            disabled={isSyncingSheet}
-            onClick={() => onSaveLiveStudentsSheetUrl(liveStudentUrl)}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
-          >
-            명렬 시트 연동 저장 &amp; 불러오기
-          </button>
+        {/* Unified Master Sheet (Words + Auto-derived Student Roster) */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-sky-200">
+            ① 통합 마스터 시트 URL (단어장 + 학교명 + 학생명렬 자동 연동)
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={liveWordsUrl}
+              onChange={(e) => setLiveWordsUrl(e.target.value)}
+              placeholder="통합 구글 시트 URL 또는 웹 게시 CSV 링크 붙여넣기..."
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
+            />
+            <button
+              type="button"
+              disabled={isSyncingSheet}
+              onClick={() => onSaveLiveSheetUrl(liveWordsUrl)}
+              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
+            >
+              통합 시트 저장 &amp; 불러오기
+            </button>
+          </div>
+        </div>
+
+        {/* Optional Separate Student Roster Sheet URL */}
+        <div className="space-y-1.5 pt-2 border-t border-white/15">
+          <label className="block text-xs font-bold text-sky-200">
+            ② 학생 명렬 시트 URL (통합 시트의 <code>학생명렬</code> 탭이 자동 연결되며, 별도 시트를 쓸 때만 변경)
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={liveStudentUrl}
+              onChange={(e) => setLiveStudentUrl(e.target.value)}
+              placeholder="학생 명렬 구글 시트 링크 붙여넣기 (링크가 있는 모든 사용자 보기)..."
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
+            />
+            <button
+              type="button"
+              disabled={isSyncingSheet}
+              onClick={() => onSaveLiveStudentsSheetUrl(liveStudentUrl)}
+              className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
+            >
+              명렬 시트 저장 &amp; 불러오기
+            </button>
+          </div>
         </div>
 
         {shareableClassLink && (

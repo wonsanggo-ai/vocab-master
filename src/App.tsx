@@ -1244,14 +1244,7 @@ export default function App() {
                   <AdminResourcesView
                     decks={decks}
                     settings={settings}
-                    isSyncingSheet={isSyncingSheet}
                     onImportWords={handleImportWords}
-                    onSaveLiveSheetUrl={handleSaveLiveSheetUrl}
-                    onSyncLiveSheetNow={async () => {
-                      if (settings.liveWordsSheetUrl) {
-                        await syncWordsFromSheetUrl(settings.liveWordsSheetUrl, false);
-                      }
-                    }}
                     onAddWord={handleAddWord}
                     onUpdateWord={handleUpdateWord}
                     onDeleteWord={handleDeleteWord}
@@ -1291,6 +1284,12 @@ export default function App() {
                     onUpdateSettings={(next) => {
                       setSettings(next);
                       showToast('플랫폼 설정이 저장되었습니다.', 'success');
+                    }}
+                    onSaveLiveSheetUrl={handleSaveLiveSheetUrl}
+                    onSyncLiveSheetNow={async () => {
+                      if (settings.liveWordsSheetUrl) {
+                        await syncWordsFromSheetUrl(settings.liveWordsSheetUrl, false);
+                      }
                     }}
                     onSaveLiveStudentsSheetUrl={handleSaveLiveStudentsSheetUrl}
                     onSyncLiveStudentsNow={async () => {
