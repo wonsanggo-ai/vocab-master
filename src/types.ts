@@ -67,6 +67,7 @@ export interface AppSettings {
   ttsRate: number;
   liveWordsSheetUrl: string;
   liveStudentsSheetUrl: string;
+  standardizationGasUrl?: string; // 학교별 사본 시트 Apps Script 웹 앱 URL (내부 표준화 드라이브/시트 동기화)
 }
 
 export type Session =
@@ -120,6 +121,17 @@ export interface TaskSpecificRubricRow {
   bandNotes: string; // 경계 특성·채점 합의 메모
 }
 
+export interface SampleAttachment {
+  kind: 'image' | 'pdf';
+  fileName: string;
+  mimeType: string;
+  driveFileId?: string;
+  driveWebUrl?: string;
+  localDataUrl?: string;
+  anonymized?: boolean;
+  uploadedAt?: string;
+}
+
 export interface CalibrationSample {
   id: string;
   label: string; // 예: 표본 A (익명)
@@ -127,6 +139,7 @@ export interface CalibrationSample {
   assignedBand: 'veryHigh' | 'high' | 'medium' | 'low';
   scoresByTeacher: Record<string, Record<string, number>>; // teacherName -> criterionId -> score
   consensusNote: string; // 해당 밴드 특성 및 협의 근거 메모
+  attachment?: SampleAttachment;
 }
 
 export interface StandardizationSession {

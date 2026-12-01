@@ -586,8 +586,9 @@ export default function App() {
     const paramSheet = params.get('sheet')?.trim() || '';
     const paramStudents = params.get('students')?.trim() || '';
     const paramOrg = params.get('org')?.trim() || '';
+    const paramGas = params.get('gas')?.trim() || '';
 
-    if (paramSheet || paramStudents || paramOrg) {
+    if (paramSheet || paramStudents || paramOrg || paramGas) {
       const derivedStudents =
         paramStudents || (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '학생명렬') : '');
       setSettings((prev) => ({
@@ -595,6 +596,7 @@ export default function App() {
         liveWordsSheetUrl: paramSheet || prev.liveWordsSheetUrl,
         liveStudentsSheetUrl: derivedStudents || prev.liveStudentsSheetUrl,
         orgName: paramOrg || prev.orgName,
+        standardizationGasUrl: paramGas || prev.standardizationGasUrl,
       }));
     }
 
@@ -1282,7 +1284,11 @@ export default function App() {
                   />
                 )}
                 {adminTab === 'standardization' && (
-                  <AdminStandardizationView showToast={showToast} />
+                  <AdminStandardizationView
+                    settings={settings}
+                    onUpdateSettings={(next) => setSettings(next)}
+                    showToast={showToast}
+                  />
                 )}
                 {adminTab === 'stats' && (
                   <AdminStatsView

@@ -3,8 +3,16 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
+  Code2,
   Copy,
   Download,
+  Link2,
+  Loader2,
   Plus,
   Printer,
   RefreshCw,
@@ -15,6 +23,7 @@ import {
 } from 'lucide-react';
 import { computeDefaultLevelScores, CURRICULUM_SUBJECTS } from '../data/curriculumData';
 import type {
+  AppSettings,
   AssessmentDesignPlan,
   AssessmentFormat,
   CalibrationSample,
@@ -23,11 +32,21 @@ import type {
   TaskSpecificRubricRow,
 } from '../types';
 import { downloadCsvFile } from '../utils/helpers';
+import {
+  loadSessionsFromDriveSheet,
+  pingGasEndpoint,
+  saveSessionToDriveSheet,
+  STANDARDIZATION_APPS_SCRIPT_CODE,
+  stripLocalDataUrls,
+} from '../utils/standardizationDrive';
 import { ACTIVE_ASSESSMENT_STORAGE, SAVED_PLANS_STORAGE } from './AdminAssessmentView';
+import { SampleAttachmentPane } from './SampleAttachmentPane';
 
 const STANDARDIZATION_STORAGE = 'vocabmaster_standardization_sessions_v1';
 
 interface AdminStandardizationViewProps {
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -174,7 +193,11 @@ function createDefaultSession(
   };
 }
 
-export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> = ({ showToast }) => {
+export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> = ({
+  settings,
+  onUpdateSettings,
+  showToast,
+}) => {
   const [plans, setPlans] = useState<AssessmentDesignPlan[]>(() => loadAvailablePlans());
   const [selectedPlanId, setSelectedPlanId] = useState<string>(() => plans[0]?.id || '');
   const [selectedFormat, setSelectedFormat] = useState<AssessmentFormat>('written');
@@ -182,6 +205,18 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     loadSessions()
   );
   const [newTeacherName, setNewTeacherName] = useState('');
+  const [activeSampleIdx, setActiveSampleIdx] = useState(0);
+
+  // Google Drive / Apps Script sync UI state
+  const [gasUrlInput, setGasUrlInput] = useState(settings.standardizationGasUrl || '');
+  const [showDriveSetup, setShowDriveSetup] = useState(false);
+  const [showScriptCode, setShowScriptCode] = useState(false);
+  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [connectedInfo, setConnectedInfo] = useState<{
+    spreadsheetName: string;
+    folderName: string;
+    folderUrl?: string;
+  } | null>(null);
 
   const selectedPlan = useMemo(
     () => plans.find((p) => p.id === selectedPlanId) || plans[0] || null,
@@ -208,9 +243,107 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     try {
       localStorage.setItem(STANDARDIZATION_STORAGE, JSON.stringify(nextMap));
     } catch {
-      // ignore
+      // Fallback: strip localDataUrl for Drive-synced attachments if localStorage quota is tight
+      try {
+        const compactMap: Record<string, StandardizationSession> = {};
+        for (const [k, v] of Object.entries(nextMap)) {
+          compactMap[k] = stripLocalDataUrls(v);
+        }
+        localStorage.setItem(STANDARDIZATION_STORAGE, JSON.stringify(compactMap));
+      } catch {
+        // ignore
+      }
     }
     if (toastMsg) showToast(toastMsg, 'success');
+  };
+
+  const activeGasUrl = (settings.standardizationGasUrl || '').trim();
+
+  const handleSaveAndTestGasUrl = async () => {
+    const trimmed = gasUrlInput.trim();
+    onUpdateSettings({ ...settings, standardizationGasUrl: trimmed });
+    if (!trimmed) {
+      setConnectedInfo(null);
+      showToast('드라이브 동기화 URL을 해제했습니다. (로컬 모드)', 'info');
+      return;
+    }
+    setIsSyncingDrive(true);
+    try {
+      const res = await pingGasEndpoint(trimmed);
+      if (res.ok && res.spreadsheetName) {
+        setConnectedInfo({
+          spreadsheetName: res.spreadsheetName,
+          folderName: res.folderName || 'VocabMaster_내부표준화_표본',
+          folderUrl: res.folderUrl,
+        });
+        showToast(
+          `[${res.spreadsheetName}] 시트 및 드라이브 폴더(${res.folderName}) 연결을 확인했습니다!`,
+          'success'
+        );
+      } else {
+        setConnectedInfo(null);
+        showToast(`연결 실패: ${res.error || '웹 앱 URL과 배포 권한을 확인해 주세요.'}`, 'error');
+      }
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  };
+
+  const handlePushSessionToDrive = async () => {
+    if (!session || !activeGasUrl) {
+      setShowDriveSetup(true);
+      showToast('먼저 학교 사본 시트의 Apps Script 웹 앱 URL을 연결해 주세요.', 'warning');
+      return;
+    }
+    setIsSyncingDrive(true);
+    try {
+      const res = await saveSessionToDriveSheet(activeGasUrl, session.id, session);
+      if (res.ok) {
+        showToast('현재 내부 표준화 기준표·가채점 기록을 학교 시트에 저장했습니다.', 'success');
+      } else {
+        showToast(`시트 저장 실패: ${res.error || '오류'}`, 'error');
+      }
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  };
+
+  const handlePullSessionsFromDrive = async () => {
+    if (!activeGasUrl) {
+      setShowDriveSetup(true);
+      showToast('먼저 학교 사본 시트의 Apps Script 웹 앱 URL을 연결해 주세요.', 'warning');
+      return;
+    }
+    setIsSyncingDrive(true);
+    try {
+      const res = await loadSessionsFromDriveSheet(activeGasUrl);
+      if (res.ok && res.sessions) {
+        const merged = { ...sessionsMap, ...res.sessions };
+        setSessionsMap(merged);
+        try {
+          localStorage.setItem(STANDARDIZATION_STORAGE, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        const count = Object.keys(res.sessions).length;
+        showToast(`학교 시트에서 내부 표준화 세션 ${count}건을 불러왔습니다.`, 'success');
+      } else {
+        showToast(`불러오기 실패: ${res.error || '오류'}`, 'error');
+      }
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  };
+
+  const handleCopySchoolShareLink = async () => {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const params = new URLSearchParams();
+    if (settings.liveWordsSheetUrl) params.set('sheet', settings.liveWordsSheetUrl);
+    if (activeGasUrl) params.set('gas', activeGasUrl);
+    if (settings.orgName) params.set('org', settings.orgName);
+    const shareUrl = `${base}?${params.toString()}`;
+    await navigator.clipboard.writeText(shareUrl);
+    showToast('동학년 교사 공유 링크(?sheet + ?gas 포함)가 복사되었습니다.', 'success');
   };
 
   const handleRefreshPlans = () => {
@@ -273,6 +406,7 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
       consensusNote: '',
     };
     saveSession({ ...session, samples: [...session.samples, nextSample] });
+    setActiveSampleIdx(session.samples.length);
   };
 
   const handleApplySampleNoteToRubric = (sample: CalibrationSample) => {
@@ -470,6 +604,189 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
         </div>
       </section>
 
+      {/* Google Drive & Sheet Sync Bar (School-Independent via Copied Sheet Apps Script) */}
+      <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                activeGasUrl ? 'bg-emerald-100 text-emerald-700' : 'bg-sky-100 text-[#005596]'
+              }`}
+            >
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-extrabold text-[#1B365D]">
+                  학교 구글 드라이브 · 시트 동기화
+                </span>
+                {activeGasUrl ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
+                    {connectedInfo ? `연결됨 · ${connectedInfo.spreadsheetName}` : '웹 앱 URL 연결됨'}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold">
+                    로컬 모드 (URL 연결 시 동학년 실시간 공유)
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 truncate">
+                사본 시트의 Apps Script를 연결하면 스캔된 학생 답안(이미지/PDF)이 <strong>그 학교 선생님의 드라이브</strong>에 비공개 저장·동기화됩니다.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeGasUrl && (
+              <>
+                <button
+                  type="button"
+                  disabled={isSyncingDrive}
+                  onClick={handlePullSessionsFromDrive}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#005596] disabled:opacity-50"
+                >
+                  {isSyncingDrive ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudDownload className="w-3.5 h-3.5" />
+                  )}
+                  시트에서 불러오기
+                </button>
+                <button
+                  type="button"
+                  disabled={isSyncingDrive}
+                  onClick={handlePushSessionToDrive}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  드라이브 · 시트에 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopySchoolShareLink}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700"
+                  title="같은 학교 동학년 교사에게 이 링크를 공유하면 별도 설정 없이 바로 드라이브 동기화됨"
+                >
+                  <Link2 className="w-3.5 h-3.5" /> 교사 공유 링크
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowDriveSetup((v) => !v)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-bold"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              {showDriveSetup ? '설정 닫기' : '드라이브 연결 / 배포용 코드'}
+              {showDriveSetup ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {showDriveSetup && (
+          <div className="p-5 border-t border-slate-200 space-y-4 bg-white">
+            {/* URL Input Row */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-extrabold text-[#1B365D]">
+                학교 사본 시트 Apps Script 웹 앱 URL
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={gasUrlInput}
+                  onChange={(e) => setGasUrlInput(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={isSyncingDrive}
+                  onClick={handleSaveAndTestGasUrl}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#005596] hover:bg-[#1B365D] text-white text-xs font-extrabold shrink-0 disabled:opacity-50"
+                >
+                  {isSyncingDrive ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  URL 저장 및 연결 테스트
+                </button>
+              </div>
+              {connectedInfo?.folderUrl && (
+                <div className="text-[11px] text-emerald-700 font-semibold">
+                  ✓ 저장 폴더:{' '}
+                  <a
+                    href={connectedInfo.folderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    {connectedInfo.folderName} (구글 드라이브에서 열기)
+                  </a>
+                </div>
+              )}
+            </div>
+
+            {/* 3-Step Guide + Code Copy */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-[#1B365D]">
+                  다른 학교에 시트 배포 시 설치 방법 (학교당 대표 교사 1회만 진행)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(STANDARDIZATION_APPS_SCRIPT_CODE);
+                      showToast('배포용 Apps Script(Code.gs) 전체 코드가 복사되었습니다.', 'success');
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Code.gs 원클릭 복사
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptCode((v) => !v)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    {showScriptCode ? '코드 숨기기' : '코드 미리보기'}
+                  </button>
+                </div>
+              </div>
+
+              <ol className="text-xs text-slate-700 space-y-1 list-decimal list-inside leading-relaxed">
+                <li>
+                  배포받은 구글 시트를 <strong>사본 만들기</strong>로 내 드라이브에 복사한 뒤, 상단 메뉴{' '}
+                  <code className="px-1 py-0.5 rounded bg-white border border-slate-200">
+                    확장 프로그램 → Apps Script
+                  </code>
+                  를 엽니다.
+                </li>
+                <li>
+                  기존 내용을 지우고 위 <strong>Code.gs 전체 코드</strong>를 붙여넣어 저장(Ctrl+S)합니다.
+                </li>
+                <li>
+                  우측 상단 <strong>배포 → 새 배포 → 웹 앱</strong> 선택 → 실행 주체:{' '}
+                  <strong>나</strong>, 액세스 권한: <strong>모든 사용자</strong>로 배포 후 생성된{' '}
+                  <strong>웹 앱 URL</strong>을 위 입력칸에 붙여넣고 저장합니다. (이후{' '}
+                  <strong>교사 공유 링크</strong>를 동학년 선생님들께 보내면 별도 설정 없이 바로 공동 사용 가능!)
+                </li>
+              </ol>
+
+              {showScriptCode && (
+                <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto max-h-64 leading-relaxed">
+                  {STANDARDIZATION_APPS_SCRIPT_CODE}
+                </pre>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Section 1: Task-Specific Rubric Editor */}
       <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -656,206 +973,285 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
           ))}
         </div>
 
-        {/* Sample Cards */}
-        <div className="space-y-4">
-          {session.samples.map((sample, sIdx) => {
-            const teacherTotals = session.teachers.map((tName) =>
+        {/* Sample Selector Tabs */}
+        <div className="no-print flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-3">
+          {session.samples.map((smp, idx) => {
+            const totals = session.teachers.map((tName) =>
               session.taskSpecificRubric.reduce(
-                (sum, r) => sum + (Number(sample.scoresByTeacher[tName]?.[r.criterionId]) || 0),
+                (sum, r) => sum + (Number(smp.scoresByTeacher[tName]?.[r.criterionId]) || 0),
                 0
               )
             );
-            const avgTotal =
-              teacherTotals.length > 0
-                ? Math.round((teacherTotals.reduce((a, b) => a + b, 0) / teacherTotals.length) * 10) /
-                  10
-                : 0;
-            const spread =
-              teacherTotals.length > 1
-                ? Math.max(...teacherTotals) - Math.min(...teacherTotals)
-                : 0;
-            const needsDiscussion = spread > 5;
-
+            const sp = totals.length > 1 ? Math.max(...totals) - Math.min(...totals) : 0;
+            const isSelected = Math.min(activeSampleIdx, session.samples.length - 1) === idx;
             return (
-              <div
-                key={sample.id}
-                className={`rounded-2xl border-2 p-4 space-y-3.5 ${
-                  needsDiscussion ? 'border-amber-300 bg-amber-50/20' : 'border-slate-200 bg-slate-50/40'
+              <button
+                key={smp.id}
+                type="button"
+                onClick={() => setActiveSampleIdx(idx)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                  isSelected
+                    ? 'bg-[#1B365D] text-white border-[#1B365D] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                    <input
-                      type="text"
-                      value={sample.label}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        saveSession({
-                          ...session,
-                          samples: session.samples.map((s, i) =>
-                            i === sIdx ? { ...s, label: val } : s
-                          ),
-                        });
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-sm font-extrabold text-[#1B365D] w-56"
-                    />
-                    <select
-                      value={sample.assignedBand}
-                      onChange={(e) => {
-                        const val = e.target.value as CalibrationSample['assignedBand'];
-                        saveSession({
-                          ...session,
-                          samples: session.samples.map((s, i) =>
-                            i === sIdx ? { ...s, assignedBand: val } : s
-                          ),
-                        });
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800"
-                    >
-                      {BAND_META.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          합의 밴드: {b.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-extrabold text-[#1B365D]">
-                      평균 {avgTotal}점
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold ${
-                        needsDiscussion
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {needsDiscussion ? (
-                        <>
-                          <AlertTriangle className="w-3.5 h-3.5" /> 편차 {spread}점 · 협의 필요
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" /> 편차 {spread}점 · 합의 안정
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  {session.samples.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveSession({
-                          ...session,
-                          samples: session.samples.filter((_, i) => i !== sIdx),
-                        })
-                      }
-                      className="no-print p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                      aria-label="표본 삭제"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                <span>{smp.label}</span>
+                {smp.attachment && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                      isSelected ? 'bg-white/20 text-sky-100' : 'bg-sky-50 text-[#005596]'
+                    }`}
+                  >
+                    {smp.attachment.kind === 'pdf' ? 'PDF' : 'IMG'}
+                  </span>
+                )}
+                {sp > 5 && (
+                  <span className="w-2 h-2 rounded-full bg-amber-400" title={`편차 ${sp}점 · 협의 필요`} />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-                {/* Excerpt */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    표본 답안 발췌 / 학생 수행 특징 요약
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={sample.excerpt}
+        {/* Active Sample Split-Screen Workspace */}
+        {(() => {
+          const sIdx = Math.min(activeSampleIdx, Math.max(0, session.samples.length - 1));
+          const sample = session.samples[sIdx];
+          if (!sample) return null;
+
+          const teacherTotals = session.teachers.map((tName) =>
+            session.taskSpecificRubric.reduce(
+              (sum, r) => sum + (Number(sample.scoresByTeacher[tName]?.[r.criterionId]) || 0),
+              0
+            )
+          );
+          const avgTotal =
+            teacherTotals.length > 0
+              ? Math.round((teacherTotals.reduce((a, b) => a + b, 0) / teacherTotals.length) * 10) /
+                10
+              : 0;
+          const spread =
+            teacherTotals.length > 1
+              ? Math.max(...teacherTotals) - Math.min(...teacherTotals)
+              : 0;
+          const needsDiscussion = spread > 5;
+
+          return (
+            <div
+              key={sample.id}
+              className={`rounded-2xl border-2 p-4 sm:p-5 space-y-4 ${
+                needsDiscussion ? 'border-amber-300 bg-amber-50/20' : 'border-slate-200 bg-slate-50/40'
+              }`}
+            >
+              {/* Sample Header Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/80">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <input
+                    type="text"
+                    value={sample.label}
                     onChange={(e) => {
                       const val = e.target.value;
                       saveSession({
                         ...session,
                         samples: session.samples.map((s, i) =>
-                          i === sIdx ? { ...s, excerpt: val } : s
+                          i === sIdx ? { ...s, label: val } : s
                         ),
                       });
                     }}
-                    placeholder="예: 핵심 어휘 6개 정확히 활용했으나 결론 문단이 1문장으로 짧음..."
-                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-sm font-extrabold text-[#1B365D] w-56"
                   />
+                  <select
+                    value={sample.assignedBand}
+                    onChange={(e) => {
+                      const val = e.target.value as CalibrationSample['assignedBand'];
+                      saveSession({
+                        ...session,
+                        samples: session.samples.map((s, i) =>
+                          i === sIdx ? { ...s, assignedBand: val } : s
+                        ),
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800"
+                  >
+                    {BAND_META.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        합의 밴드: {b.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-extrabold text-[#1B365D]">
+                    평균 {avgTotal}점
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold ${
+                      needsDiscussion
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {needsDiscussion ? (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5" /> 편차 {spread}점 · 협의 필요
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" /> 편차 {spread}점 · 합의 안정
+                      </>
+                    )}
+                  </span>
                 </div>
+                {session.samples.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveSession({
+                        ...session,
+                        samples: session.samples.filter((_, i) => i !== sIdx),
+                      });
+                      setActiveSampleIdx(Math.max(0, sIdx - 1));
+                    }}
+                    className="no-print p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                    aria-label="표본 삭제"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
-                {/* Multi-teacher scoring matrix */}
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                  <table className="w-full text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-700 font-bold">
-                        <th className="py-2 px-3 text-left border-b border-r border-slate-200">
-                          평가 교사
-                        </th>
-                        {session.taskSpecificRubric.map((r) => (
-                          <th
-                            key={r.criterionId}
-                            className="py-2 px-2 text-center border-b border-r border-slate-200"
-                          >
-                            {r.element} ({r.points})
-                          </th>
-                        ))}
-                        <th className="py-2 px-3 text-center border-b border-slate-200">총점</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {session.teachers.map((tName, tIdx) => (
-                        <tr key={tName}>
-                          <td className="py-1.5 px-3 font-bold text-[#1B365D] border-r border-slate-200">
-                            {tName}
-                          </td>
-                          {session.taskSpecificRubric.map((r) => {
-                            const val = sample.scoresByTeacher[tName]?.[r.criterionId] ?? 0;
-                            return (
-                              <td
-                                key={r.criterionId}
-                                className="py-1.5 px-2 text-center border-r border-slate-200"
-                              >
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={r.points}
-                                  value={val}
-                                  onChange={(e) => {
-                                    const num = Math.min(r.points, Math.max(0, Number(e.target.value) || 0));
-                                    saveSession({
-                                      ...session,
-                                      samples: session.samples.map((s, i) => {
-                                        if (i !== sIdx) return s;
-                                        return {
-                                          ...s,
-                                          scoresByTeacher: {
-                                            ...s.scoresByTeacher,
-                                            [tName]: {
-                                              ...(s.scoresByTeacher[tName] || {}),
-                                              [r.criterionId]: num,
-                                            },
-                                          },
-                                        };
-                                      }),
-                                    });
-                                  }}
-                                  className="w-16 px-1.5 py-1 rounded-lg border border-slate-300 text-center font-bold text-slate-800"
-                                />
-                              </td>
-                            );
-                          })}
-                          <td className="py-1.5 px-3 text-center font-extrabold text-[#005596]">
-                            {teacherTotals[tIdx]}점
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              {/* Split-Screen: Left = Scanned Image/PDF + Excerpt, Right = Multi-Teacher Scoring + Notes */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left Column: Scanned Student Answer Viewer + Text Summary */}
+                <div className="lg:col-span-6 space-y-3">
+                  <SampleAttachmentPane
+                    sampleLabel={sample.label}
+                    attachment={sample.attachment}
+                    gasUrl={activeGasUrl}
+                    onChangeAttachment={(nextAtt) => {
+                      const nextSession: StandardizationSession = {
+                        ...session,
+                        samples: session.samples.map((s, i) =>
+                          i === sIdx ? { ...s, attachment: nextAtt } : s
+                        ),
+                      };
+                      saveSession(nextSession);
+                      if (activeGasUrl && nextAtt?.driveFileId) {
+                        void saveSessionToDriveSheet(activeGasUrl, nextSession.id, nextSession);
+                      }
+                    }}
+                    showToast={showToast}
+                  />
 
-                {/* Band Characteristic Note + Push to Rubric */}
-                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
-                  <div className="flex-1">
+                  <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      표본 답안 텍스트 발췌 / 학생 수행 특징 메모
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={sample.excerpt}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        saveSession({
+                          ...session,
+                          samples: session.samples.map((s, i) =>
+                            i === sIdx ? { ...s, excerpt: val } : s
+                          ),
+                        });
+                      }}
+                      placeholder="예: 핵심 어휘 6개 정확히 활용했으나 결론 문단이 1문장으로 짧음 (구술형은 발화 전사 메모 입력)..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs leading-relaxed"
+                    />
+                  </div>
+                </div>
+
+                {/* Right Column: Multi-Teacher Scoring Matrix + Band Characteristic Note */}
+                <div className="lg:col-span-6 space-y-4">
+                  <div>
+                    <div className="text-xs font-extrabold text-[#1B365D] mb-2">
+                      교사별 공동 가채점표
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-700 font-bold">
+                            <th className="py-2 px-2.5 text-left border-b border-r border-slate-200">
+                              평가 교사
+                            </th>
+                            {session.taskSpecificRubric.map((r) => (
+                              <th
+                                key={r.criterionId}
+                                className="py-2 px-1.5 text-center border-b border-r border-slate-200"
+                              >
+                                <div className="leading-tight">{r.element}</div>
+                                <div className="text-[10px] font-normal text-slate-500">
+                                  ({r.points}점)
+                                </div>
+                              </th>
+                            ))}
+                            <th className="py-2 px-2.5 text-center border-b border-slate-200">총점</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {session.teachers.map((tName, tIdx) => (
+                            <tr key={tName}>
+                              <td className="py-1.5 px-2.5 font-bold text-[#1B365D] border-r border-slate-200 whitespace-nowrap">
+                                {tName}
+                              </td>
+                              {session.taskSpecificRubric.map((r) => {
+                                const val = sample.scoresByTeacher[tName]?.[r.criterionId] ?? 0;
+                                return (
+                                  <td
+                                    key={r.criterionId}
+                                    className="py-1.5 px-1.5 text-center border-r border-slate-200"
+                                  >
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={r.points}
+                                      value={val}
+                                      onChange={(e) => {
+                                        const num = Math.min(
+                                          r.points,
+                                          Math.max(0, Number(e.target.value) || 0)
+                                        );
+                                        saveSession({
+                                          ...session,
+                                          samples: session.samples.map((s, i) => {
+                                            if (i !== sIdx) return s;
+                                            return {
+                                              ...s,
+                                              scoresByTeacher: {
+                                                ...s.scoresByTeacher,
+                                                [tName]: {
+                                                  ...(s.scoresByTeacher[tName] || {}),
+                                                  [r.criterionId]: num,
+                                                },
+                                              },
+                                            };
+                                          }),
+                                        });
+                                      }}
+                                      className="w-14 px-1 py-1 rounded-lg border border-slate-300 text-center font-bold text-slate-800"
+                                    />
+                                  </td>
+                                );
+                              })}
+                              <td className="py-1.5 px-2.5 text-center font-extrabold text-[#005596] whitespace-nowrap">
+                                {teacherTotals[tIdx]}점
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Quick Band Characteristic Note + Push to Rubric */}
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-2.5">
+                    <label className="block text-xs font-extrabold text-amber-950">
                       해당 밴드 특성 메모 및 채점 합의 근거
                     </label>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={3}
                       value={sample.consensusNote}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -866,22 +1262,27 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                           ),
                         });
                       }}
-                      placeholder="예: 이 밴드 답안은 근거가 2개 이상이고 문법 오류가 의미 전달을 방해하지 않음"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                      placeholder="예: 이 밴드 답안은 근거가 2개 이상이고 문법 오류가 의미 전달을 방해하지 않으므로 매우 높음 유지"
+                      className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs leading-relaxed"
                     />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-amber-900">
+                        협의된 경계 기준을 위 1번 세부 채점 기준표에 바로 누적할 수 있습니다.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleApplySampleNoteToRubric(sample)}
+                        className="no-print inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" /> 기준표 메모에 반영
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleApplySampleNoteToRubric(sample)}
-                    className="no-print inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0"
-                  >
-                    <ArrowDownToLine className="w-3.5 h-3.5" /> 기준표 메모에 반영
-                  </button>
                 </div>
               </div>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* Section 3: General Agreement Log */}
