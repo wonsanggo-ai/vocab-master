@@ -16,6 +16,7 @@ import {
   PenTool,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
@@ -43,11 +44,14 @@ import type {
 import {
   buildAssessmentHtmlDocument,
   buildAssessmentMarkdown,
+  fetchAvailableGeminiModels,
   GEMINI_API_KEY_STORAGE,
   GEMINI_MODEL_STORAGE,
   GEMINI_MODELS,
   generateAssessmentPlanWithGemini,
+  loadSavedGeminiModel,
   testGeminiConnection,
+  type GeminiModelOption,
 } from '../utils/geminiApi';
 
 const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
@@ -98,13 +102,10 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
       return '';
     }
   });
-  const [geminiModel, setGeminiModel] = useState<string>(() => {
-    try {
-      return localStorage.getItem(GEMINI_MODEL_STORAGE) || GEMINI_MODELS[0].id;
-    } catch {
-      return GEMINI_MODELS[0].id;
-    }
-  });
+  const [geminiModel, setGeminiModel] = useState<string>(() => loadSavedGeminiModel());
+  const [availableModels, setAvailableModels] = useState<GeminiModelOption[]>(GEMINI_MODELS);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [customModelMode, setCustomModelMode] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiPanelOpen, setApiPanelOpen] = useState(false);
   const [isTestingApi, setIsTestingApi] = useState(false);
@@ -170,9 +171,54 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
     );
   };
 
+  const handleRefreshModels = async () => {
+    setIsLoadingModels(true);
+    const res = await fetchAvailableGeminiModels(apiKey);
+    setIsLoadingModels(false);
+    if (res.ok) {
+      setAvailableModels(res.models);
+      setCustomModelMode(false);
+      if (!res.models.some((m) => m.id === geminiModel)) {
+        const nextModel = res.models[0].id;
+        setGeminiModel(nextModel);
+        try {
+          localStorage.setItem(GEMINI_MODEL_STORAGE, nextModel);
+        } catch {
+          // ignore
+        }
+      }
+      showToast(res.message, 'success');
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
   const handleTestApi = async () => {
     setIsTestingApi(true);
     const res = await testGeminiConnection(apiKey, geminiModel);
+    if (!res.ok && res.message.includes('404')) {
+      const live = await fetchAvailableGeminiModels(apiKey);
+      if (live.ok && live.models.length > 0) {
+        setAvailableModels(live.models);
+        const fallbackModel = live.models[0].id;
+        setGeminiModel(fallbackModel);
+        const retry = await testGeminiConnection(apiKey, fallbackModel);
+        setIsTestingApi(false);
+        if (retry.ok) {
+          try {
+            localStorage.setItem(GEMINI_API_KEY_STORAGE, apiKey.trim());
+            localStorage.setItem(GEMINI_MODEL_STORAGE, fallbackModel);
+          } catch {
+            // ignore
+          }
+          showToast(
+            `기존 모델 대신 최신 모델(${fallbackModel})로 자동 전환하여 연동을 확인했습니다.`,
+            'success'
+          );
+          return;
+        }
+      }
+    }
     setIsTestingApi(false);
     showToast(res.message, res.ok ? 'success' : 'error');
     if (res.ok) {
@@ -478,7 +524,7 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
             평가 설계 생성 시 브라우저에서 Google Gemini API로 직접 호출됩니다. 공용 PC에서는 사용 후 키를 삭제해 주세요.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-6 relative">
+            <div className="md:col-span-5 relative">
               <label className="block text-xs font-bold text-slate-700 mb-1">Gemini API Key</label>
               <div className="relative">
                 <input
@@ -498,19 +544,53 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </button>
               </div>
             </div>
-            <div className="md:col-span-3">
-              <label className="block text-xs font-bold text-slate-700 mb-1">Gemini 모델</label>
-              <select
-                value={geminiModel}
-                onChange={(e) => setGeminiModel(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-              >
-                {GEMINI_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+            <div className="md:col-span-4">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-slate-700">Gemini 모델</label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isLoadingModels || !apiKey.trim()}
+                    onClick={handleRefreshModels}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#005596] hover:underline disabled:opacity-40"
+                    title="내 API 키로 현재 사용 가능한 최신 모델 목록 불러오기"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isLoadingModels ? 'animate-spin' : ''}`} />
+                    최신 모델 조회
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomModelMode((v) => !v)}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-800"
+                  >
+                    {customModelMode ? '목록 선택' : '직접 입력'}
+                  </button>
+                </div>
+              </div>
+              {customModelMode ? (
+                <input
+                  type="text"
+                  value={geminiModel}
+                  onChange={(e) => setGeminiModel(e.target.value)}
+                  placeholder="예: gemini-3.8-flash"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono bg-white focus:outline-none focus:ring-2 focus:ring-[#005596]/30"
+                />
+              ) : (
+                <select
+                  value={geminiModel}
+                  onChange={(e) => setGeminiModel(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  {!availableModels.some((m) => m.id === geminiModel) && geminiModel && (
+                    <option value={geminiModel}>{geminiModel}</option>
+                  )}
+                  {availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div className="md:col-span-3 flex items-end gap-2">
               <button

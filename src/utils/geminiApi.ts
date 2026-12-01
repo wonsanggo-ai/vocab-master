@@ -14,13 +14,151 @@ import type {
 } from '../types';
 
 export const GEMINI_API_KEY_STORAGE = 'vocabmaster_gemini_api_key_v1';
-export const GEMINI_MODEL_STORAGE = 'vocabmaster_gemini_model_v1';
+export const GEMINI_MODEL_STORAGE = 'vocabmaster_gemini_model_v2';
 
-export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (추천 · 빠르고 균형 잡힌 설계)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (고정밀 · 심층 평가 설계)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (가볍고 빠른 응답)' },
+export interface GeminiModelOption {
+  id: string;
+  label: string;
+}
+
+export const GEMINI_MODELS: GeminiModelOption[] = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (추천 · 최신 고성능 고속)' },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon (최신 플래그십 · 심층 평가 설계)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (최신 고속 · 문서/설계 특화)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (최신 경량 고속)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (초고속 · 경제형)' },
 ];
+
+const DEPRECATED_MODEL_IDS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+]);
+
+export function loadSavedGeminiModel(): string {
+  try {
+    const saved = localStorage.getItem(GEMINI_MODEL_STORAGE);
+    if (saved && !DEPRECATED_MODEL_IDS.has(saved)) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return GEMINI_MODELS[0].id;
+}
+
+const NON_TEXT_MODEL_PATTERNS = [
+  'embedding',
+  'imagen',
+  'veo',
+  'lyria',
+  'tts',
+  'aqa',
+  'audio',
+  'live',
+  'nano-banana',
+  'robotics',
+  'deep-research',
+  'decision',
+];
+
+function modelRankScore(id: string): number {
+  const lower = id.toLowerCase();
+  if (lower.startsWith('gemini-4-argon')) return 100;
+  if (lower.startsWith('gemini-4-neon')) return 95;
+  if (lower.startsWith('gemini-4-hydrogen')) return 90;
+  if (lower.startsWith('gemini-4-carbon')) return 88;
+  if (lower.startsWith('gemini-4')) return 85;
+  if (lower.startsWith('gemini-3.8-flash')) return 98;
+  if (lower.startsWith('gemini-3.8')) return 82;
+  if (lower.startsWith('gemini-3.6')) return 75;
+  if (lower.startsWith('gemini-3.5')) return 72;
+  if (lower.startsWith('gemini-3')) return 70;
+  if (lower.startsWith('gemini-2.5-pro')) return 60;
+  if (lower.startsWith('gemini-2.5-flash')) return 58;
+  if (lower.startsWith('gemini-2.5')) return 55;
+  if (lower.startsWith('gemini-2')) return 40;
+  return 20;
+}
+
+export async function fetchAvailableGeminiModels(
+  apiKey: string
+): Promise<{ ok: boolean; models: GeminiModelOption[]; message: string }> {
+  const key = apiKey.trim();
+  if (!key) {
+    return { ok: false, models: GEMINI_MODELS, message: 'API 키를 먼저 입력해 주세요.' };
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(
+    key
+  )}`;
+
+  try {
+    const res = await fetch(url);
+    const data = (await res.json().catch(() => null)) as {
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+      error?: { message?: string };
+    } | null;
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        models: GEMINI_MODELS,
+        message: extractErrorMessage(data, res.status),
+      };
+    }
+
+    const rawList = Array.isArray(data?.models) ? data.models : [];
+    const filtered: GeminiModelOption[] = rawList
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods || [];
+        if (!methods.includes('generateContent')) return false;
+        const id = (m.name || '').replace(/^models\//, '').toLowerCase();
+        if (!id.startsWith('gemini-')) return false;
+        if (NON_TEXT_MODEL_PATTERNS.some((p) => id.includes(p))) return false;
+        return true;
+      })
+      .map((m) => {
+        const id = (m.name || '').replace(/^models\//, '');
+        const display = m.displayName?.trim();
+        return {
+          id,
+          label: display && display !== id ? `${display} (${id})` : id,
+        };
+      })
+      .sort((a, b) => modelRankScore(b.id) - modelRankScore(a.id) || b.id.localeCompare(a.id));
+
+    if (filtered.length === 0) {
+      return {
+        ok: false,
+        models: GEMINI_MODELS,
+        message: '사용 가능한 텍스트 생성 Gemini 모델을 찾지 못했습니다.',
+      };
+    }
+
+    return {
+      ok: true,
+      models: filtered,
+      message: `내 API 키에서 사용 가능한 최신 Gemini 모델 ${filtered.length}개를 불러왔습니다.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      models: GEMINI_MODELS,
+      message:
+        err instanceof Error
+          ? `모델 목록 조회 오류: ${err.message}`
+          : '모델 목록 조회 중 네트워크 오류가 발생했습니다.',
+    };
+  }
+}
 
 export interface GenerateAssessmentRequest {
   apiKey: string;
