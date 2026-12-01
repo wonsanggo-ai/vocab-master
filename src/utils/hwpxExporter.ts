@@ -266,7 +266,28 @@ export async function buildOfficialEvalPlanHwpxBlob(
     setParagraphSingleLine(
       doc,
       topPs[20],
-      `가. ${subject.name} 과목 성취도는 성취수준별 추정분할점수로 산출한다.`
+      `  가. ${subject.name} 과목 성취도는 성취수준별 추정분할점수로 산출한다.`
+    );
+  }
+
+  // 4-1. P[22] Fix E-grade cell ("40%이상 ~ 60%미만") overlapping runs/linesegarray
+  const scaleTbl = firstDescendantByLocalName(topPs[22], 'tbl');
+  if (scaleTbl) {
+    const row0 = getTableRows(scaleTbl)[0];
+    if (row0) {
+      const cells = getRowCells(row0);
+      if (cells[5]) {
+        setCellText(doc, cells[5], '40%이상 ~ 60%미만');
+      }
+    }
+  }
+
+  // 4-2. P[23] Clean "다. 최소 성취수준 보장에 관한 사항은 다음에 따른다." spacing
+  if (topPs[23]) {
+    setParagraphSingleLine(
+      doc,
+      topPs[23],
+      '  다. 최소 성취수준 보장에 관한 사항은 다음에 따른다.'
     );
   }
 
