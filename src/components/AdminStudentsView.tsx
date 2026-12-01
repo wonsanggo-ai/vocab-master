@@ -1,9 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Download, KeyRound, RefreshCw, Share2, Trash2, UserPlus } from 'lucide-react';
-import type { AppSettings, ParsedStudentRow, Student } from '../types';
+import { Download, KeyRound, Trash2, UserPlus } from 'lucide-react';
+import type { ParsedStudentRow, Student } from '../types';
 import {
   downloadCsvFile,
-  getGoogleSheetId,
   getStudentAvgTimeAttack,
   normalizeGoogleSheetCsvUrl,
   parseStudentRowsFromText,
@@ -11,11 +10,7 @@ import {
 
 interface AdminStudentsViewProps {
   students: Student[];
-  settings: AppSettings;
-  isSyncingSheet: boolean;
   onImportStudents: (rows: ParsedStudentRow[]) => void;
-  onSaveLiveStudentsSheetUrl: (url: string) => Promise<void>;
-  onSyncLiveStudentsNow: () => Promise<void>;
   onBulkSetPassword: (studentIds: string[], mode: 'same-as-id' | 'custom', customPw: string) => void;
   onDeleteStudent: (studentId: string) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -23,16 +18,11 @@ interface AdminStudentsViewProps {
 
 export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
   students,
-  settings,
-  isSyncingSheet,
   onImportStudents,
-  onSaveLiveStudentsSheetUrl,
-  onSyncLiveStudentsNow,
   onBulkSetPassword,
   onDeleteStudent,
   showToast,
 }) => {
-  const [liveStudentUrl, setLiveStudentUrl] = useState(settings.liveStudentsSheetUrl || '');
   const [sheetUrl, setSheetUrl] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [previewRows, setPreviewRows] = useState<ParsedStudentRow[]>([]);
@@ -48,33 +38,6 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
   const [newGroup, setNewGroup] = useState('1학년');
   const [newClass, setNewClass] = useState('1반');
   const [newPw, setNewPw] = useState('');
-
-  const shareableClassLink = (() => {
-    const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-    const normWords = normalizeGoogleSheetCsvUrl(settings.liveWordsSheetUrl || '');
-    const normStudents = normalizeGoogleSheetCsvUrl(settings.liveStudentsSheetUrl || liveStudentUrl);
-    if (!normWords && !normStudents) return '';
-    const sameSheet =
-      normWords && normStudents && getGoogleSheetId(normWords) && getGoogleSheetId(normWords) === getGoogleSheetId(normStudents);
-    const params = new URLSearchParams();
-    if (normWords) params.set('sheet', normWords);
-    if (normStudents && !sameSheet) params.set('students', normStudents);
-    if (settings.orgName) params.set('org', settings.orgName);
-    return `${base}?${params.toString()}`;
-  })();
-
-  const handleCopyShareLink = async () => {
-    if (!shareableClassLink) {
-      showToast('먼저 구글 시트 URL을 연결해 주세요.', 'warning');
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(shareableClassLink);
-      showToast('단어장+학생명렬 통합 배포 링크가 복사되었습니다!', 'success');
-    } catch {
-      showToast('클립보드 복사에 실패했습니다.', 'error');
-    }
-  };
 
   const handleQuickAddStudent = (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,73 +112,6 @@ export const AdminStudentsView: React.FC<AdminStudentsViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      {/* Live Student Roster Google Sheet Auto-Sync */}
-      <section className="bg-gradient-to-r from-[#0F2C59] via-[#1B365D] to-[#005596] rounded-2xl p-6 text-white shadow-md space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="text-[11px] font-extrabold tracking-[0.16em] uppercase text-sky-200 mb-1">
-              LIVE STUDENT ROSTER SYNC
-            </div>
-            <h2 className="text-xl sm:text-2xl font-extrabold">
-              구글 시트 학생 명렬 실시간 자동 연동
-            </h2>
-            <p className="text-sky-100 text-xs sm:text-sm mt-1">
-              통합 마스터 구글 시트의 <strong>학생명렬</strong> 탭(<code>학생아이디, 이름, 학년, 반, 비밀번호</code>)이 기본 연동되어 있습니다.
-              원하면 별도의 학생 명렬 시트 URL로 변경할 수도 있습니다.
-            </p>
-          </div>
-          {settings.liveStudentsSheetUrl && (
-            <button
-              type="button"
-              disabled={isSyncingSheet}
-              onClick={() => onSyncLiveStudentsNow()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white shrink-0 disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-              {isSyncingSheet ? '동기화 중...' : '지금 명렬 최신화'}
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={liveStudentUrl}
-            onChange={(e) => setLiveStudentUrl(e.target.value)}
-            placeholder="학생 명렬 구글 시트 링크 붙여넣기 (링크가 있는 모든 사용자 보기)..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-white text-slate-900 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
-          />
-          <button
-            type="button"
-            disabled={isSyncingSheet}
-            onClick={() => onSaveLiveStudentsSheetUrl(liveStudentUrl)}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-extrabold shadow-xs transition shrink-0 disabled:opacity-60"
-          >
-            명렬 시트 연동 저장 &amp; 불러오기
-          </button>
-        </div>
-
-        {shareableClassLink && (
-          <div className="p-3.5 rounded-xl bg-white/10 border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1">
-                <Share2 className="w-3.5 h-3.5" /> 단어장 + 학생 명렬 통합 배포 링크 (학생/학교 배포용)
-              </div>
-              <div className="text-xs font-mono text-white/90 truncate mt-0.5">
-                {shareableClassLink}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#1B365D] hover:bg-sky-50 text-xs font-extrabold shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" /> 통합 링크 복사
-            </button>
-          </div>
-        )}
-      </section>
-
       {/* Quick Add Single Student */}
       <section className="bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 space-y-3">
         <h2 className="text-sm font-extrabold text-[#1B365D] flex items-center gap-1.5">

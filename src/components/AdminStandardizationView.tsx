@@ -574,12 +574,15 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
               onChange={(e) => setSelectedPlanId(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-white text-slate-900 text-xs sm:text-sm font-bold"
             >
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  [{CURRICULUM_SUBJECTS[p.subjectId].name}] {p.writtenTask?.title || p.title} (
-                  {p.academicYearSemester || '2026학년도 1학기'})
-                </option>
-              ))}
+              {plans.map((p) => {
+                const taskForFormat = getTaskFromPlan(p, selectedFormat);
+                return (
+                  <option key={p.id} value={p.id}>
+                    [{CURRICULUM_SUBJECTS[p.subjectId].name}] {taskForFormat.title} (
+                    {p.academicYearSemester || '2026학년도 1학기'})
+                  </option>
+                );
+              })}
             </select>
           </div>
           <div>

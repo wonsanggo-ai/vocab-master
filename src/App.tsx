@@ -1262,15 +1262,7 @@ export default function App() {
                 {adminTab === 'students' && (
                   <AdminStudentsView
                     students={students}
-                    settings={settings}
-                    isSyncingSheet={isSyncingSheet}
                     onImportStudents={handleImportStudents}
-                    onSaveLiveStudentsSheetUrl={handleSaveLiveStudentsSheetUrl}
-                    onSyncLiveStudentsNow={async () => {
-                      if (settings.liveStudentsSheetUrl) {
-                        await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
-                      }
-                    }}
                     onBulkSetPassword={handleBulkSetPassword}
                     onDeleteStudent={handleDeleteStudent}
                     showToast={showToast}
@@ -1295,11 +1287,19 @@ export default function App() {
                     students={students}
                     decks={decks}
                     settings={settings}
+                    isSyncingSheet={isSyncingSheet}
                     onUpdateSettings={(next) => {
                       setSettings(next);
                       showToast('플랫폼 설정이 저장되었습니다.', 'success');
                     }}
+                    onSaveLiveStudentsSheetUrl={handleSaveLiveStudentsSheetUrl}
+                    onSyncLiveStudentsNow={async () => {
+                      if (settings.liveStudentsSheetUrl) {
+                        await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
+                      }
+                    }}
                     onResetAllData={handleResetAllData}
+                    showToast={showToast}
                   />
                 )}
               </>
