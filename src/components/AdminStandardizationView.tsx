@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -273,6 +273,7 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
   const [newTeacherName, setNewTeacherName] = useState('');
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [joinNameInput, setJoinNameInput] = useState('');
+  const [showScoringRubricRef, setShowScoringRubricRef] = useState(false);
   const [activeSampleIdx, setActiveSampleIdx] = useState(0);
   const [isLoadingAiStd, setIsLoadingAiStd] = useState(false);
   const [aiStdFeedback, setAiStdFeedback] = useState<AiStandardizationCoachingFeedback | null>(null);
@@ -308,6 +309,73 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     () => (selectedPlan ? getTaskFromPlan(selectedPlan, selectedFormat) : null),
     [selectedPlan, selectedFormat]
   );
+
+  // Automatically sync Step 4 rubric changes (elements, points, added/removed criteria) into the active standardization session
+  useEffect(() => {
+    if (!selectedPlan || !currentTask || !session) return;
+    const step4Rubric = currentTask.rubric || [];
+    if (step4Rubric.length === 0) return;
+
+    const existingRows = session.taskSpecificRubric || [];
+    const needsSync =
+      existingRows.length !== step4Rubric.length ||
+      step4Rubric.some((r, idx) => {
+        const cur = existingRows[idx];
+        return !cur || cur.criterionId !== r.id || cur.element !== r.element || cur.points !== r.points;
+      });
+
+    if (!needsSync) return;
+
+    const syncedRubric: TaskSpecificRubricRow[] = step4Rubric.map((r) => {
+      const prev =
+        existingRows.find((x) => x.criterionId === r.id) ||
+        existingRows.find((x) => x.element === r.element);
+      return {
+        criterionId: r.id,
+        element: r.element,
+        points: r.points,
+        veryHighSpec: prev?.veryHighSpec || `[과제특수] ${r.veryHigh}`,
+        highSpec: prev?.highSpec || `[과제특수] ${r.high}`,
+        mediumSpec: prev?.mediumSpec || `[과제특수] ${r.medium}`,
+        lowSpec: prev?.lowSpec || `[과제특수] ${r.low}`,
+        bandNotes: prev?.bandNotes || '',
+      };
+    });
+
+    const syncedSession: StandardizationSession = {
+      ...session,
+      taskTitle: currentTask.title,
+      taskSpecificRubric: syncedRubric,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setSessionsMap((prevMap) => {
+      const nextMap = { ...prevMap, [syncedSession.id]: syncedSession };
+      try {
+        localStorage.setItem(STANDARDIZATION_STORAGE, JSON.stringify(nextMap));
+      } catch {
+        // ignore
+      }
+      return nextMap;
+    });
+  }, [selectedPlan, currentTask, session]);
+
+  const getStep4LevelsForRow = (row: TaskSpecificRubricRow) => {
+    const matched =
+      currentTask?.rubric.find((r) => r.id === row.criterionId) ||
+      currentTask?.rubric.find((r) => r.element === row.element);
+    const levelScores: [number, number, number, number] =
+      matched?.levelScores && matched.levelScores.length === 4
+        ? (matched.levelScores.map((n) => Number(n) || 0) as [number, number, number, number])
+        : computeDefaultLevelScores(row.points);
+    const descs: [string, string, string, string] = [
+      row.veryHighSpec || matched?.veryHigh || '',
+      row.highSpec || matched?.high || '',
+      row.mediumSpec || matched?.medium || '',
+      row.lowSpec || matched?.low || '',
+    ];
+    return { levelScores, descs };
+  };
 
   const stdDiagnostic = useMemo(
     () => (session ? evaluateStandardizationSession(session) : null),
@@ -1740,10 +1808,73 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
 
                 {/* Right Column: Multi-Teacher Scoring Matrix + Band Characteristic Note */}
                 <div className="lg:col-span-6 space-y-4">
-                  <div>
-                    <div className="text-xs font-extrabold text-[#1B365D] mb-2">
-                      교사별 공동 가채점표
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-[#1B365D]">
+                        교사별 공동 가채점표{' '}
+                        <span className="font-semibold text-[#005596]">
+                          (Step 4 채점 기준표 급간 연동)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowScoringRubricRef((v) => !v)}
+                        className={`no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                          showScoringRubricRef
+                            ? 'bg-[#005596] text-white border-[#005596]'
+                            : 'bg-sky-50 text-[#005596] border-sky-200 hover:bg-sky-100'
+                        }`}
+                      >
+                        <BookOpen className="w-3 h-3" />
+                        {showScoringRubricRef ? '채점 기준표 닫기' : 'Step 4 채점 기준표 보며 채점'}
+                      </button>
                     </div>
+
+                    {showScoringRubricRef && (
+                      <div className="no-print rounded-xl bg-sky-50/70 border border-sky-200 p-3 space-y-2 max-h-60 overflow-y-auto">
+                        <div className="text-[11px] font-extrabold text-[#1B365D]">
+                          Step 4 연동 4수준 채점 기준표 (총{' '}
+                          {session.taskSpecificRubric.reduce((s, r) => s + r.points, 0)}점)
+                        </div>
+                        {session.taskSpecificRubric.map((r) => {
+                          const { levelScores, descs } = getStep4LevelsForRow(r);
+                          const bandNames = ['매우 높음', '높음', '보통', '낮음'];
+                          const bandColors = [
+                            'bg-emerald-50 border-emerald-200 text-emerald-950',
+                            'bg-sky-50 border-sky-200 text-sky-950',
+                            'bg-amber-50 border-amber-200 text-amber-950',
+                            'bg-rose-50 border-rose-200 text-rose-950',
+                          ];
+                          return (
+                            <div
+                              key={r.criterionId}
+                              className="rounded-lg bg-white border border-sky-200/80 p-2 space-y-1.5"
+                            >
+                              <div className="text-[11px] font-extrabold text-[#1B365D]">
+                                {r.element}{' '}
+                                <span className="text-[#005596]">
+                                  ({r.points}점 · 급간 {levelScores.join('/')})
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {bandNames.map((bName, bIdx) => (
+                                  <div
+                                    key={bName}
+                                    className={`rounded-md border px-2 py-1 text-[10px] leading-snug ${bandColors[bIdx]}`}
+                                  >
+                                    <strong>
+                                      {bName} ({levelScores[bIdx]}점):
+                                    </strong>{' '}
+                                    {descs[bIdx]}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                       <table className="w-full text-xs border-collapse">
                         <thead>
@@ -1751,17 +1882,20 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                             <th className="py-2 px-2.5 text-left border-b border-r border-slate-200">
                               평가 교사
                             </th>
-                            {session.taskSpecificRubric.map((r) => (
-                              <th
-                                key={r.criterionId}
-                                className="py-2 px-1.5 text-center border-b border-r border-slate-200"
-                              >
-                                <div className="leading-tight">{r.element}</div>
-                                <div className="text-[10px] font-normal text-slate-500">
-                                  ({r.points}점)
-                                </div>
-                              </th>
-                            ))}
+                            {session.taskSpecificRubric.map((r) => {
+                              const { levelScores } = getStep4LevelsForRow(r);
+                              return (
+                                <th
+                                  key={r.criterionId}
+                                  className="py-2 px-1.5 text-center border-b border-r border-slate-200"
+                                >
+                                  <div className="leading-tight">{r.element}</div>
+                                  <div className="text-[10px] font-semibold text-[#005596]">
+                                    {r.points}점 ({levelScores.join('/')})
+                                  </div>
+                                </th>
+                              );
+                            })}
                             <th className="py-2 px-2.5 text-center border-b border-slate-200">총점</th>
                           </tr>
                         </thead>
@@ -1790,49 +1924,77 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                           ) : (
                             session.teachers.map((tName, tIdx) => (
                             <tr key={tName}>
-                              <td className="py-1.5 px-2.5 font-bold text-[#1B365D] border-r border-slate-200 whitespace-nowrap">
+                              <td className="py-2 px-2.5 font-bold text-[#1B365D] border-r border-slate-200 whitespace-nowrap align-middle">
                                 {tName}
                               </td>
                               {session.taskSpecificRubric.map((r) => {
                                 const val = sample.scoresByTeacher[tName]?.[r.criterionId] ?? 0;
+                                const { levelScores, descs } = getStep4LevelsForRow(r);
+                                const shortLabels = ['매우', '높음', '보통', '낮음'];
+                                const activeStyles = [
+                                  'bg-emerald-600 text-white border-emerald-600',
+                                  'bg-sky-600 text-white border-sky-600',
+                                  'bg-amber-500 text-white border-amber-500',
+                                  'bg-rose-500 text-white border-rose-500',
+                                ];
+                                const updateScore = (nextScore: number) => {
+                                  const num = Math.min(r.points, Math.max(0, nextScore));
+                                  saveSession({
+                                    ...session,
+                                    samples: session.samples.map((s, i) => {
+                                      if (i !== sIdx) return s;
+                                      return {
+                                        ...s,
+                                        scoresByTeacher: {
+                                          ...s.scoresByTeacher,
+                                          [tName]: {
+                                            ...(s.scoresByTeacher[tName] || {}),
+                                            [r.criterionId]: num,
+                                          },
+                                        },
+                                      };
+                                    }),
+                                  });
+                                };
                                 return (
                                   <td
                                     key={r.criterionId}
-                                    className="py-1.5 px-1.5 text-center border-r border-slate-200"
+                                    className="py-2 px-1.5 text-center border-r border-slate-200 align-middle"
                                   >
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={r.points}
-                                      value={val}
-                                      onChange={(e) => {
-                                        const num = Math.min(
-                                          r.points,
-                                          Math.max(0, Number(e.target.value) || 0)
-                                        );
-                                        saveSession({
-                                          ...session,
-                                          samples: session.samples.map((s, i) => {
-                                            if (i !== sIdx) return s;
-                                            return {
-                                              ...s,
-                                              scoresByTeacher: {
-                                                ...s.scoresByTeacher,
-                                                [tName]: {
-                                                  ...(s.scoresByTeacher[tName] || {}),
-                                                  [r.criterionId]: num,
-                                                },
-                                              },
-                                            };
-                                          }),
-                                        });
-                                      }}
-                                      className="w-14 px-1 py-1 rounded-lg border border-slate-300 text-center font-bold text-slate-800"
-                                    />
+                                    <div className="flex flex-col items-center gap-1">
+                                      <div className="no-print grid grid-cols-2 gap-1 w-full max-w-[112px]">
+                                        {levelScores.map((lvScore, lvIdx) => {
+                                          const isSelected = val === lvScore;
+                                          return (
+                                            <button
+                                              key={lvIdx}
+                                              type="button"
+                                              title={`${shortLabels[lvIdx]} (${lvScore}점): ${descs[lvIdx]}`}
+                                              onClick={() => updateScore(lvScore)}
+                                              className={`px-1 py-0.5 rounded border text-[10px] font-extrabold leading-tight transition ${
+                                                isSelected
+                                                  ? activeStyles[lvIdx]
+                                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                              }`}
+                                            >
+                                              {shortLabels[lvIdx]} {lvScore}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={r.points}
+                                        value={val}
+                                        onChange={(e) => updateScore(Number(e.target.value) || 0)}
+                                        className="w-16 px-1 py-0.5 rounded-md border border-slate-300 text-center text-[11px] font-bold text-slate-800"
+                                      />
+                                    </div>
                                   </td>
                                 );
                               })}
-                              <td className="py-1.5 px-2.5 text-center font-extrabold text-[#005596] whitespace-nowrap">
+                              <td className="py-2 px-2.5 text-center font-extrabold text-[#005596] whitespace-nowrap align-middle">
                                 {teacherTotals[tIdx]}점
                               </td>
                             </tr>
