@@ -102,14 +102,93 @@ export const SAVED_PLANS_STORAGE = 'vocabmaster_assessment_plans_v1';
 export const PUBLISHED_ASSESSMENT_STORAGE = 'vocabmaster_published_assessment_v1';
 export const ACTIVE_ASSESSMENT_STORAGE = 'vocabmaster_active_assessment_v1';
 
-const WHERETO_ITEMS: { code: string; title: string }[] = [
-  { code: 'W', title: 'W · 학습 목표와 평가 기준 안내 (Where & What)' },
-  { code: 'H', title: 'H · 흥미 유발 및 동기 부여 (Hook & Hold)' },
-  { code: 'E', title: 'E · 핵심 개념 탐구·경험·연습 (Equip & Experience)' },
-  { code: 'R', title: 'R · 성찰·재고·초안 수정 (Rethink & Revise)' },
-  { code: 'E2', title: 'E2 · 자기평가 및 동료 피드백 (Evaluate)' },
-  { code: 'T', title: 'T · 학생 맞춤형 개별화 지원 (Tailor)' },
-  { code: 'O', title: 'O · 학습 흐름의 체계적 조직 (Organize)' },
+interface WheretoItemInfo {
+  code: string;
+  english: string;
+  title: string;
+  principle: string;
+  guidingQuestion: string;
+  englishClassExample: string;
+}
+
+const WHERETO_ITEMS: WheretoItemInfo[] = [
+  {
+    code: 'W',
+    english: 'Where & Why',
+    title: 'W · 학습 방향·목적 및 평가 기준 안내',
+    principle:
+      '학생들이 단원이 어디로 향하는지(Where), 왜 배우는지(Why), 어떤 수행과제와 기준(What)으로 평가받는지 명확히 이해하도록 돕고, 교사는 학생의 사전 지식과 흥미(Where coming from)를 파악합니다.',
+    guidingQuestion:
+      '학생들이 학습 목표·핵심 질문·수행평가 채점 기준을 사전에 명확히 알고 있으며, 교사는 학생의 출발점(선행 어휘·배경지식)을 확인했는가?',
+    englishClassExample:
+      '단원 시작 시 핵심 질문(EQ)과 4수준 채점 기준표 공유, 단원 핵심 어휘(VocabMaster) 사전 진단 및 학습 이유 토의.',
+  },
+  {
+    code: 'H',
+    english: 'Hook & Hold',
+    title: 'H · 흥미 유발 및 지속적 몰입 유지',
+    principle:
+      '도입 단계에서 도발적 질문, 실제적 문제 상황, 흥미로운 텍스트·영상으로 학생의 호기심을 사로잡고(Hook), 단원 전체에 걸쳐 탐구 몰입을 지속시킵니다(Hold).',
+    guidingQuestion:
+      '실제 삶과 연결된 맥락이나 논쟁적 질문으로 모든 학생의 관심을 끌고, 수행과제 완료까지 몰입을 유지할 장치가 있는가?',
+    englishClassExample:
+      '실제 영어 기사·영상·문화 딜레마 사례로 단원 열기, 역할(GRASPS/RAFTs)이 살아있는 실제적 의사소통 미션 제시.',
+  },
+  {
+    code: 'E',
+    english: 'Equip & Experience',
+    title: 'E · 핵심 개념 탐구 경험 및 수행 역량 장착',
+    principle:
+      '학생들이 핵심 아이디어를 스스로 탐구하고 의미를 구성하는 직접 경험(Experience)을 제공하며, 최종 수행과제를 성공적으로 완수하는 데 필요한 지식·기능·전략을 체계적으로 갖추도록 지원합니다(Equip).',
+    guidingQuestion:
+      '평가에서 요구하는 어휘·언어형식·글쓰기/말하기 전략을 수업 중 충분히 배우고 연습할 기회("가르친 것만 평가하기")를 제공했는가?',
+    englishClassExample:
+      '모델 텍스트(예시 답안) 구조 분석, 핵심 어휘·문형 연습, 문단 쓰기·말하기 스캐폴딩 활동 및 형성평가 실시.',
+  },
+  {
+    code: 'R',
+    english: 'Rethink, Revise & Reflect',
+    title: 'R · 재고·수정 및 심층 성찰 기회 제공',
+    principle:
+      '단순 암기를 넘어 학생들이 초기 이해를 다시 생각하고(Rethink), 오개념을 점검하며, 피드백을 바탕으로 자신의 초안과 수행을 개선·수정(Revise)하고 성찰(Reflect)할 기회를 의도적으로 배치합니다.',
+    guidingQuestion:
+      '학생이 1차 초안이나 연습 발표에 대해 교사·동료 피드백을 받고, 자신의 생각과 영어 표현을 수정·보완할 시간이 확보되어 있는가?',
+    englishClassExample:
+      '1차 영어 에세이/대본 초안 작성 → 교사·동료 피드백 반영 → 어휘·논리·표현 수정(2차 본과제 완성).',
+  },
+  {
+    code: 'E2',
+    english: 'Evaluate (Self-Evaluation)',
+    title: 'E2 · 자기평가 및 메타인지적 점검',
+    principle:
+      '학생 스스로 채점 기준표(루브릭)와 체크리스트를 활용해 자신의 학습 과정과 결과물을 객관적으로 평가(Self-Evaluate)하고, 다음 학습 목표를 설정하는 메타인지 역량을 기릅니다.',
+    guidingQuestion:
+      '학생이 루브릭이나 자기·동료 점검 체크리스트를 보며 자신의 강점과 보완점을 스스로 진단하고 성찰 일지를 작성하는가?',
+    englishClassExample:
+      '학생 자기·동료 체크리스트로 최종 제출 전 자가 점검, 구술 발표 녹음·피드백 후 자기 성찰문 작성.',
+  },
+  {
+    code: 'T',
+    english: 'Tailor (Differentiate)',
+    title: 'T · 학습자 맞춤형 개별화 지원',
+    principle:
+      '성취기준의 엄격성(도달 목표)을 낮추지 않으면서도, 학생별 영어 준비도·학습 양식·흥미 차이에 맞게 자료, 선택권, 지원(스캐폴딩)을 유연하게 조정(Tailor)합니다.',
+    guidingQuestion:
+      '영어 표현에 어려움을 겪는 학생과 심화 탐구가 필요한 학생 모두를 위한 맞춤형 지원(문장 틀, 주제 선택, 어휘 지원 등)이 계획되어 있는가?',
+    englishClassExample:
+      '수준별 문장 틀(Sentence Starters)·단어 은행(Word Bank) 제공, 관심 주제 선택권 부여, 최소 성취수준 미도달 예방 개별 피드백.',
+  },
+  {
+    code: 'O',
+    english: 'Organize',
+    title: 'O · 이해와 몰입을 극대화하는 학습 흐름 조직',
+    principle:
+      '단순한 교과서 진도 나열이 아니라, 구체적 경험에서 추상적 개념으로, 기초 연습에서 복합적 전이 수행으로 자연스럽게 이어지도록 차시 순서와 활동 형태(전체·모둠·개별)를 논리적으로 조직(Organize)합니다.',
+    guidingQuestion:
+      '차시별 흐름이 어휘·이해 입력 → 협력 탐구 → 초안·피드백 → 최종 수행평가로 유기적이고 논리적으로 연결되어 있는가?',
+    englishClassExample:
+      '1~2차시 도입·어휘/텍스트 분석 → 3~4차시 모둠 탐구·초안 작성 → 5차시 피드백·수정 → 6차시 최종 수행평가 및 성찰.',
+  },
 ];
 
 const RUBRIC_GLOSSARY = [
@@ -336,6 +415,8 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   const [toolkitTab, setToolkitTab] = useState<'topics' | 'functions' | 'grammar' | 'strategies'>('topics');
   const [showToolkit, setShowToolkit] = useState(false);
   const [showRubricGlossary, setShowRubricGlossary] = useState(false);
+  const [showWheretoGuide, setShowWheretoGuide] = useState(false);
+  const [activeWheretoCode, setActiveWheretoCode] = useState<string | 'ALL'>('ALL');
 
   // Auxiliary panels
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
@@ -3178,25 +3259,140 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                 </button>
               </div>
 
-              {/* WHERETO Coverage Strip */}
-              <div className="no-print flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="font-extrabold text-slate-600">WHERETO 반영 현황:</span>
-                {WHERETO_ITEMS.map((w) => {
-                  const missing = diagnostic.missingWheretoCodes.includes(w.code);
-                  return (
-                    <span
-                      key={w.code}
-                      title={w.title}
-                      className={`px-2 py-0.5 rounded-full font-extrabold ${
-                        missing
-                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-100 text-emerald-800'
+              {/* WHERETO Coverage Strip (Interactive with Wiggins & McTighe Guide) */}
+              <div className="no-print space-y-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-extrabold text-slate-600">WHERETO 반영 현황:</span>
+                  {WHERETO_ITEMS.map((w) => {
+                    const missing = diagnostic.missingWheretoCodes.includes(w.code);
+                    const isFocused = showWheretoGuide && activeWheretoCode === w.code;
+                    return (
+                      <button
+                        key={w.code}
+                        type="button"
+                        title={`${w.title} — 클릭하여 원리 설명 보기`}
+                        onClick={() => {
+                          if (showWheretoGuide && activeWheretoCode === w.code) {
+                            setShowWheretoGuide(false);
+                          } else {
+                            setActiveWheretoCode(w.code);
+                            setShowWheretoGuide(true);
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded-full font-extrabold transition cursor-pointer ${
+                          isFocused
+                            ? 'bg-[#1B365D] text-white ring-2 ring-[#005596]/30'
+                            : missing
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                            : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                        }`}
+                      >
+                        {w.code} {missing ? '(미배치)' : '✓'}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showWheretoGuide && activeWheretoCode === 'ALL') {
+                        setShowWheretoGuide(false);
+                      } else {
+                        setActiveWheretoCode('ALL');
+                        setShowWheretoGuide(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold border transition ${
+                      showWheretoGuide
+                        ? 'bg-[#005596] text-white border-[#005596]'
+                        : 'bg-sky-50 text-[#005596] border-sky-200 hover:bg-sky-100'
+                    }`}
+                  >
+                    <HelpCircle className="w-3 h-3" />
+                    {showWheretoGuide ? 'WHERETO 설명 닫기' : 'WHERETO 원리 보기'}
+                  </button>
+                </div>
+
+                {showWheretoGuide && (
+                  <div className="rounded-2xl bg-sky-50/70 border border-sky-200 p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-sky-200/80 pb-2.5">
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                          <BookOpen className="w-4 h-4 text-[#005596]" />
+                          위긴스 &amp; 맥타이(Wiggins &amp; McTighe) UbD 3단계 · WHERETO 학습 설계 원리
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          <em>Understanding by Design (2nd Ed.)</em> 3단계(학습 경험과 수업 계획)의 설계 점검 체크리스트입니다.
+                          반드시 알파벳 순서대로 진행할 필요는 없으며, 단원 전체가 <strong>이해와 전이</strong>로 이어지도록 각 요소를 균형 있게 배치합니다.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {activeWheretoCode !== 'ALL' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveWheretoCode('ALL')}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-[#005596] hover:bg-sky-100 text-[11px] font-bold"
+                          >
+                            전체 7요소 보기
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowWheretoGuide(false)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 text-[11px] font-bold"
+                        >
+                          닫기
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`grid gap-2.5 ${
+                        activeWheretoCode === 'ALL' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
                       }`}
                     >
-                      {w.code} {missing ? '(미배치)' : '✓'}
-                    </span>
-                  );
-                })}
+                      {(activeWheretoCode === 'ALL'
+                        ? WHERETO_ITEMS
+                        : WHERETO_ITEMS.filter((item) => item.code === activeWheretoCode)
+                      ).map((item) => {
+                        const isMissing = diagnostic.missingWheretoCodes.includes(item.code);
+                        return (
+                          <div
+                            key={item.code}
+                            className="rounded-xl bg-white border border-sky-200/90 p-3 space-y-1.5 shadow-2xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="font-extrabold text-[#1B365D] flex items-center gap-1.5">
+                                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-[#1B365D] text-white text-[11px] font-extrabold">
+                                  {item.code}
+                                </span>
+                                <span>{item.title.replace(`${item.code} · `, '')}</span>
+                                <span className="text-[10px] font-semibold text-[#005596]">
+                                  ({item.english})
+                                </span>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                                  isMissing
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {isMissing ? '미배치' : '반영됨 ✓'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-700 leading-relaxed">{item.principle}</p>
+                            <div className="text-[11px] bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-200/80 text-slate-700">
+                              <strong className="text-[#1B365D]">설계 점검 질문:</strong> {item.guidingQuestion}
+                            </div>
+                            <div className="text-[11px] bg-emerald-50/60 rounded-lg px-2.5 py-1.5 border border-emerald-200/70 text-emerald-950">
+                              <strong>영어과 수업·평가 적용:</strong> {item.englishClassExample}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Lesson Plan Table */}
