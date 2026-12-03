@@ -228,6 +228,45 @@ interface RawGeminiAssessmentJson {
   }>;
 }
 
+export type CoachingPatchTarget =
+  | 'transferGoal'
+  | 'coreIdeas2022'
+  | 'reconstructedCoreIdeas'
+  | 'essentialQuestions.factual'
+  | 'essentialQuestions.conceptual'
+  | 'essentialQuestions.debatable'
+  | 'contentElements.knowledge'
+  | 'contentElements.process'
+  | 'contentElements.attitude'
+  | 'taskDescription'
+  | 'taskSteps'
+  | 'aiUsagePolicy.allowed'
+  | 'aiUsagePolicy.prohibited'
+  | 'assessmentPurposeAndPolicy'
+  | 'absenteeAndNotes'
+  | 'rubric'
+  | 'lessonPlans';
+
+export interface AiCoachingPatch {
+  targetField: CoachingPatchTarget;
+  targetLabel: string;
+  proposedText?: string;
+  proposedRubric?: Array<{
+    element: string;
+    points: number;
+    levelScores?: number[];
+    veryHigh: string;
+    high: string;
+    medium: string;
+    low: string;
+  }>;
+  proposedLessonPlans?: Array<{
+    session: string;
+    methods: string;
+    focus: string;
+  }>;
+}
+
 export interface AiAssessmentCoachingFeedback {
   generatedAt: string;
   focusLabel: string;
@@ -239,6 +278,7 @@ export interface AiAssessmentCoachingFeedback {
     curriculumBasis: string;
     suggestion: string;
     exampleHint?: string;
+    patch?: AiCoachingPatch;
   }>;
   reflectiveQuestions: string[];
   standardizationAdvice: string[];
@@ -648,7 +688,14 @@ ${lessonsSummary || '  (미작성)'}${ruleDiagSummary}
       "title": "보완이 필요한 핵심 포인트 제목",
       "curriculumBasis": "근거 교육과정 원리 (예: 고등학교 공통영어 부록 1 핵심 아이디어 재구성 / Ⅳ-3 일관된 평가 준거 등)",
       "suggestion": "교사가 어떻게 다듬으면 좋을지 구체적인 코칭 조언",
-      "exampleHint": "교사가 참고만 할 수 있는 짧은 문장/표현 예시 힌트 (선택)"
+      "exampleHint": "교사가 참고할 수 있는 짧은 문장/표현 예시 힌트 (선택)",
+      "patch": {
+        "targetField": "다음 중 가장 정확한 1개 선택: transferGoal | coreIdeas2022 | reconstructedCoreIdeas | essentialQuestions.factual | essentialQuestions.conceptual | essentialQuestions.debatable | contentElements.knowledge | contentElements.process | contentElements.attitude | taskDescription | taskSteps | aiUsagePolicy.allowed | aiUsagePolicy.prohibited | assessmentPurposeAndPolicy | absenteeAndNotes | rubric | lessonPlans",
+        "targetLabel": "반영될 항목의 한글명 (예: 재구성된 핵심 아이디어, 토론적 질문, 수행과제 개요, 4수준 채점 기준표 등)",
+        "proposedText": "targetField가 텍스트 필드일 때 교사가 [반영하기]를 누르면 해당 칸에 바로 적용할 수 있는 완성된 개선 문안",
+        "proposedRubric": "targetField가 rubric일 때만 포함 (배점 합계 100점, element/points/levelScores/veryHigh/high/medium/low 배열)",
+        "proposedLessonPlans": "targetField가 lessonPlans일 때만 포함 (session/methods/focus 배열)"
+      }
     }
   ],
   "reflectiveQuestions": [
@@ -709,13 +756,80 @@ ${lessonsSummary || '  (미작성)'}${ruleDiagSummary}
       parsed.overallComment || '작성하신 평가 설계안을 바탕으로 교육과정 정합성 코칭을 완료했습니다.',
     strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String) : [],
     alignmentIssues: Array.isArray(parsed.alignmentIssues)
-      ? parsed.alignmentIssues.map((item) => ({
-          step: Number(item?.step) || 1,
-          title: String(item?.title || '보완 제안'),
-          curriculumBasis: String(item?.curriculumBasis || '대구미래역량교육과정 영어과'),
-          suggestion: String(item?.suggestion || ''),
-          exampleHint: item?.exampleHint ? String(item.exampleHint) : undefined,
-        }))
+      ? parsed.alignmentIssues.map((item) => {
+          const validTargets: CoachingPatchTarget[] = [
+            'transferGoal',
+            'coreIdeas2022',
+            'reconstructedCoreIdeas',
+            'essentialQuestions.factual',
+            'essentialQuestions.conceptual',
+            'essentialQuestions.debatable',
+            'contentElements.knowledge',
+            'contentElements.process',
+            'contentElements.attitude',
+            'taskDescription',
+            'taskSteps',
+            'aiUsagePolicy.allowed',
+            'aiUsagePolicy.prohibited',
+            'assessmentPurposeAndPolicy',
+            'absenteeAndNotes',
+            'rubric',
+            'lessonPlans',
+          ];
+          const rawPatch = item?.patch;
+          let patch: AiCoachingPatch | undefined;
+          if (rawPatch && validTargets.includes(rawPatch.targetField)) {
+            const proposedText =
+              typeof rawPatch.proposedText === 'string' && rawPatch.proposedText.trim()
+                ? rawPatch.proposedText.trim()
+                : undefined;
+            const proposedRubric =
+              rawPatch.targetField === 'rubric' &&
+              Array.isArray(rawPatch.proposedRubric) &&
+              rawPatch.proposedRubric.length > 0
+                ? rawPatch.proposedRubric.map((r, i) => ({
+                    element: String(r?.element || `평가 요소 ${i + 1}`),
+                    points: Number(r?.points) || 25,
+                    levelScores:
+                      Array.isArray(r?.levelScores) && r.levelScores.length === 4
+                        ? r.levelScores.map((n) => Number(n) || 0)
+                        : undefined,
+                    veryHigh: String(r?.veryHigh || ''),
+                    high: String(r?.high || ''),
+                    medium: String(r?.medium || ''),
+                    low: String(r?.low || ''),
+                  }))
+                : undefined;
+            const proposedLessonPlans =
+              rawPatch.targetField === 'lessonPlans' &&
+              Array.isArray(rawPatch.proposedLessonPlans) &&
+              rawPatch.proposedLessonPlans.length > 0
+                ? rawPatch.proposedLessonPlans.map((l, i) => ({
+                    session: String(l?.session || `${i + 1}차시`),
+                    methods: String(l?.methods || ''),
+                    focus: String(l?.focus || ''),
+                  }))
+                : undefined;
+
+            if (proposedText || proposedRubric || proposedLessonPlans) {
+              patch = {
+                targetField: rawPatch.targetField,
+                targetLabel: String(rawPatch.targetLabel || rawPatch.targetField),
+                ...(proposedText ? { proposedText } : {}),
+                ...(proposedRubric ? { proposedRubric } : {}),
+                ...(proposedLessonPlans ? { proposedLessonPlans } : {}),
+              };
+            }
+          }
+          return {
+            step: Number(item?.step) || 1,
+            title: String(item?.title || '보완 제안'),
+            curriculumBasis: String(item?.curriculumBasis || '대구미래역량교육과정 영어과'),
+            suggestion: String(item?.suggestion || ''),
+            exampleHint: item?.exampleHint ? String(item.exampleHint) : undefined,
+            ...(patch ? { patch } : {}),
+          };
+        })
       : [],
     reflectiveQuestions: Array.isArray(parsed.reflectiveQuestions)
       ? parsed.reflectiveQuestions.map(String)

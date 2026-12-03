@@ -321,6 +321,10 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
   // Coaching feedback state
   const [isLoadingAiFeedback, setIsLoadingAiFeedback] = useState(false);
   const [aiCoaching, setAiCoaching] = useState<AiAssessmentCoachingFeedback | null>(null);
+  const [selectedCoachingIdx, setSelectedCoachingIdx] = useState<number | null>(null);
+  const [coachingDecisions, setCoachingDecisions] = useState<
+    Record<number, 'pending' | 'applied' | 'dismissed'>
+  >({});
 
   // Guided step-by-step workspace state
   const [currentStep, setCurrentStep] = useState<DesignStepNumber>(1);
@@ -616,7 +620,9 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
         diagnostic,
       });
       setAiCoaching(result);
-      showToast('대구미래역량교육과정 기반 심층 코칭 피드백이 도착했습니다.', 'success');
+      setSelectedCoachingIdx(null);
+      setCoachingDecisions({});
+      showToast('대구미래역량교육과정 기반 심층 코칭 피드백이 도착했습니다. 각 항목을 클릭해 반영 여부를 선택할 수 있습니다.', 'success');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'AI 코칭 피드백 요청 중 오류가 발생했습니다.',
@@ -625,6 +631,133 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
     } finally {
       setIsLoadingAiFeedback(false);
     }
+  };
+
+  const handleApplyCoachingIssue = (idx: number) => {
+    if (!aiCoaching) return;
+    const iss = aiCoaching.alignmentIssues[idx];
+    if (!iss) return;
+    const patch = iss.patch;
+    const targetStep = (Math.min(5, Math.max(1, iss.step || 1)) as DesignStepNumber);
+
+    if (!patch) {
+      setCurrentStep(targetStep);
+      setCoachingDecisions((prev) => ({ ...prev, [idx]: 'applied' }));
+      setSelectedCoachingIdx(null);
+      showToast(`Step ${targetStep} 영역으로 이동했습니다. 코칭 내용을 참고해 직접 수정해 보세요.`, 'info');
+      return;
+    }
+
+    const txt = patch.proposedText?.trim() || '';
+
+    switch (patch.targetField) {
+      case 'transferGoal':
+        if (txt) setPlan((prev) => ({ ...prev, transferGoal: txt, updatedAt: new Date().toISOString() }));
+        break;
+      case 'assessmentPurposeAndPolicy':
+        if (txt) setPlan((prev) => ({ ...prev, assessmentPurposeAndPolicy: txt, updatedAt: new Date().toISOString() }));
+        break;
+      case 'absenteeAndNotes':
+        if (txt) setPlan((prev) => ({ ...prev, absenteeAndNotes: txt, updatedAt: new Date().toISOString() }));
+        break;
+      case 'coreIdeas2022':
+        if (txt) updateActiveTask((t) => ({ ...t, coreIdeas2022: txt }));
+        break;
+      case 'reconstructedCoreIdeas':
+        if (txt) updateActiveTask((t) => ({ ...t, reconstructedCoreIdeas: txt }));
+        break;
+      case 'essentialQuestions.factual':
+        if (txt) updateActiveTask((t) => ({ ...t, essentialQuestions: { ...t.essentialQuestions, factual: txt } }));
+        break;
+      case 'essentialQuestions.conceptual':
+        if (txt) updateActiveTask((t) => ({ ...t, essentialQuestions: { ...t.essentialQuestions, conceptual: txt } }));
+        break;
+      case 'essentialQuestions.debatable':
+        if (txt) updateActiveTask((t) => ({ ...t, essentialQuestions: { ...t.essentialQuestions, debatable: txt } }));
+        break;
+      case 'contentElements.knowledge':
+        if (txt) updateActiveTask((t) => ({ ...t, contentElements: { ...t.contentElements, knowledge: txt } }));
+        break;
+      case 'contentElements.process':
+        if (txt) updateActiveTask((t) => ({ ...t, contentElements: { ...t.contentElements, process: txt } }));
+        break;
+      case 'contentElements.attitude':
+        if (txt) updateActiveTask((t) => ({ ...t, contentElements: { ...t.contentElements, attitude: txt } }));
+        break;
+      case 'taskDescription':
+        if (txt) updateActiveTask((t) => ({ ...t, taskDescription: txt }));
+        break;
+      case 'taskSteps':
+        if (txt) updateActiveTask((t) => ({ ...t, taskSteps: txt }));
+        break;
+      case 'aiUsagePolicy.allowed':
+        if (txt)
+          updateActiveTask((t) => ({
+            ...t,
+            aiUsagePolicy: {
+              allowed: txt,
+              prohibited: t.aiUsagePolicy?.prohibited || DEFAULT_AI_USAGE_POLICY.prohibited,
+            },
+          }));
+        break;
+      case 'aiUsagePolicy.prohibited':
+        if (txt)
+          updateActiveTask((t) => ({
+            ...t,
+            aiUsagePolicy: {
+              allowed: t.aiUsagePolicy?.allowed || DEFAULT_AI_USAGE_POLICY.allowed,
+              prohibited: txt,
+            },
+          }));
+        break;
+      case 'rubric':
+        if (patch.proposedRubric && patch.proposedRubric.length > 0) {
+          const nextRubric = patch.proposedRubric.map((r, rIdx) => {
+            const pts = Number(r.points) || 25;
+            const scores =
+              r.levelScores && r.levelScores.length === 4
+                ? (r.levelScores.map((n) => Number(n) || 0) as [number, number, number, number])
+                : computeDefaultLevelScores(pts);
+            return {
+              id: `coach-rub-${Date.now()}-${rIdx}`,
+              element: r.element,
+              points: pts,
+              levelScores: scores,
+              veryHigh: r.veryHigh,
+              high: r.high,
+              medium: r.medium,
+              low: r.low,
+            };
+          });
+          updateActiveTask((t) => ({ ...t, rubric: nextRubric }));
+        }
+        break;
+      case 'lessonPlans':
+        if (patch.proposedLessonPlans && patch.proposedLessonPlans.length > 0) {
+          setPlan((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            lessonPlans: patch.proposedLessonPlans!.map((lp, lIdx) => ({
+              id: `coach-lp-${Date.now()}-${lIdx}`,
+              session: lp.session,
+              methods: lp.methods,
+              focus: lp.focus,
+            })),
+          }));
+        }
+        break;
+    }
+
+    setCurrentStep(targetStep);
+    setCoachingDecisions((prev) => ({ ...prev, [idx]: 'applied' }));
+    setSelectedCoachingIdx(null);
+    showToast(`[${patch.targetLabel}] 항목에 AI 수석교사 코칭을 반영했습니다! (Step ${targetStep})`, 'success');
+  };
+
+  const handleDismissCoachingIssue = (idx: number) => {
+    setCoachingDecisions((prev) => ({ ...prev, [idx]: 'dismissed' }));
+    setSelectedCoachingIdx(null);
+    showToast('해당 코칭 항목을 반영하지 않고 유지합니다.', 'info');
   };
 
   const handleSchoolLevelChange = (nextLevel: SchoolLevel) => {
@@ -3492,14 +3625,13 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
                   AI 수석교사 심층 코칭 (선택)
                 </h3>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
-                피드백 전용
+              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#005596]">
+                선택 반영 지원
               </span>
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
-              직접 작성하신 설계안을 대구미래역량교육과정 영어과 기준으로 검토해{' '}
-              <strong>강점 · 정합성 보완점 · 성찰 질문 · 내부 표준화 조언</strong>을 제안합니다.
-              (계획서를 자동으로 덮어쓰지 않습니다.)
+              작성하신 설계안을 대구미래역량교육과정 기준으로 검토합니다. 각 보완 코칭 항목을{' '}
+              <strong>클릭해 미리본 뒤 [반영하기] 또는 [반영 안 하기]</strong>를 직접 선택할 수 있습니다.
             </p>
 
             <div className="grid grid-cols-2 gap-2">
@@ -3554,31 +3686,117 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
 
                 {aiCoaching.alignmentIssues.length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-[11px] font-extrabold text-amber-900">
-                      ★ 교육과정 정합성 보완 코칭
-                    </div>
-                    {aiCoaching.alignmentIssues.map((iss, i) => (
-                      <div
-                        key={i}
-                        className="rounded-xl bg-amber-50/60 border border-amber-200 p-2.5 space-y-1"
-                      >
-                        <div className="flex items-center gap-1.5 font-extrabold text-[#1B365D]">
-                          <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px]">
-                            Step {iss.step}
-                          </span>
-                          <span>{iss.title}</span>
-                        </div>
-                        <div className="text-[10px] font-semibold text-amber-900">
-                          근거: {iss.curriculumBasis}
-                        </div>
-                        <p className="text-[11px] text-slate-700 leading-relaxed">{iss.suggestion}</p>
-                        {iss.exampleHint && (
-                          <div className="text-[11px] bg-white/80 rounded-lg p-2 border border-amber-200/70 text-slate-600">
-                            <strong>참고 표현 힌트:</strong> {iss.exampleHint}
-                          </div>
-                        )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-extrabold text-amber-900">
+                        ★ 교육과정 정합성 보완 코칭 (항목 클릭 시 반영 선택)
                       </div>
-                    ))}
+                    </div>
+                    {aiCoaching.alignmentIssues.map((iss, i) => {
+                      const decision = coachingDecisions[i] || 'pending';
+                      const isExpanded = selectedCoachingIdx === i;
+                      return (
+                        <div
+                          key={i}
+                          onClick={() => setSelectedCoachingIdx(isExpanded ? null : i)}
+                          className={`rounded-xl border p-2.5 space-y-1.5 cursor-pointer transition ${
+                            decision === 'applied'
+                              ? 'bg-emerald-50/70 border-emerald-300'
+                              : decision === 'dismissed'
+                              ? 'bg-slate-50 border-slate-200 opacity-65 hover:opacity-90'
+                              : isExpanded
+                              ? 'bg-amber-50 border-[#005596] ring-1 ring-[#005596]/30'
+                              : 'bg-amber-50/60 border-amber-200 hover:border-amber-400'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 font-extrabold text-[#1B365D] flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px]">
+                                Step {iss.step}
+                              </span>
+                              <span>{iss.title}</span>
+                            </div>
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                decision === 'applied'
+                                  ? 'bg-emerald-600 text-white'
+                                  : decision === 'dismissed'
+                                  ? 'bg-slate-300 text-slate-700'
+                                  : 'bg-white border border-amber-300 text-amber-900'
+                              }`}
+                            >
+                              {decision === 'applied'
+                                ? '✓ 반영됨'
+                                : decision === 'dismissed'
+                                ? '반영 안 함'
+                                : isExpanded
+                                ? '선택 중'
+                                : '클릭해 반영'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-semibold text-amber-900">
+                            근거: {iss.curriculumBasis}
+                          </div>
+                          <p className="text-[11px] text-slate-700 leading-relaxed">{iss.suggestion}</p>
+                          {iss.exampleHint && (
+                            <div className="text-[11px] bg-white/80 rounded-lg p-2 border border-amber-200/70 text-slate-600">
+                              <strong>참고 표현 힌트:</strong> {iss.exampleHint}
+                            </div>
+                          )}
+
+                          {isExpanded && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="mt-2 pt-2 border-t border-amber-200/80 space-y-2"
+                            >
+                              {iss.patch ? (
+                                <div className="rounded-lg bg-white border border-sky-200 p-2 space-y-1">
+                                  <div className="text-[10px] font-extrabold text-[#005596]">
+                                    자동 반영 대상: {iss.patch.targetLabel} (Step {iss.step})
+                                  </div>
+                                  {iss.patch.proposedText && (
+                                    <p className="text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">
+                                      {iss.patch.proposedText}
+                                    </p>
+                                  )}
+                                  {iss.patch.proposedRubric && (
+                                    <div className="text-[11px] text-slate-700">
+                                      채점 기준표 {iss.patch.proposedRubric.length}개 요소(총{' '}
+                                      {iss.patch.proposedRubric.reduce((s, r) => s + r.points, 0)}점) 개선안으로 교체됩니다.
+                                    </div>
+                                  )}
+                                  {iss.patch.proposedLessonPlans && (
+                                    <div className="text-[11px] text-slate-700">
+                                      차시별 수업-평가 계획 {iss.patch.proposedLessonPlans.length}단계 개선안으로 교체됩니다.
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-slate-500">
+                                  [반영하기]를 누르면 해당 Step {iss.step} 입력 영역으로 바로 이동합니다.
+                                </div>
+                              )}
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDismissCoachingIssue(i)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-600"
+                                >
+                                  반영 안 하기
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyCoachingIssue(i)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#005596] hover:bg-[#1B365D] text-white text-[11px] font-extrabold shadow-xs"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  반영하기
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
