@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -17,19 +17,42 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AdminAssessmentView } from './components/AdminAssessmentView';
-import { AdminResourcesView } from './components/AdminResourcesView';
-import { AdminStandardizationView } from './components/AdminStandardizationView';
-import { AdminStatsView } from './components/AdminStatsView';
-import { AdminStudentsView } from './components/AdminStudentsView';
 import { LoginView } from './components/LoginView';
-import { StudentAssessmentView } from './components/StudentAssessmentView';
 import { StudentDecksView } from './components/StudentDecksView';
-import { StudentQuizView } from './components/StudentQuizView';
-import { StudentRankingView } from './components/StudentRankingView';
-import { StudentStudyView } from './components/StudentStudyView';
-import { TeacherDashboardView } from './components/TeacherDashboardView';
-import { DEFAULT_DECKS, DEFAULT_SETTINGS, DEFAULT_STUDENTS } from './data/defaultData';
+
+const AdminAssessmentView = lazy(() =>
+  import('./components/AdminAssessmentView').then((m) => ({ default: m.AdminAssessmentView }))
+);
+const AdminResourcesView = lazy(() =>
+  import('./components/AdminResourcesView').then((m) => ({ default: m.AdminResourcesView }))
+);
+const AdminStandardizationView = lazy(() =>
+  import('./components/AdminStandardizationView').then((m) => ({
+    default: m.AdminStandardizationView,
+  }))
+);
+const AdminStatsView = lazy(() =>
+  import('./components/AdminStatsView').then((m) => ({ default: m.AdminStatsView }))
+);
+const AdminStudentsView = lazy(() =>
+  import('./components/AdminStudentsView').then((m) => ({ default: m.AdminStudentsView }))
+);
+const StudentAssessmentView = lazy(() =>
+  import('./components/StudentAssessmentView').then((m) => ({ default: m.StudentAssessmentView }))
+);
+const StudentQuizView = lazy(() =>
+  import('./components/StudentQuizView').then((m) => ({ default: m.StudentQuizView }))
+);
+const StudentRankingView = lazy(() =>
+  import('./components/StudentRankingView').then((m) => ({ default: m.StudentRankingView }))
+);
+const StudentStudyView = lazy(() =>
+  import('./components/StudentStudyView').then((m) => ({ default: m.StudentStudyView }))
+);
+const TeacherDashboardView = lazy(() =>
+  import('./components/TeacherDashboardView').then((m) => ({ default: m.TeacherDashboardView }))
+);
+import { DEFAULT_DECKS, DEFAULT_SETTINGS, DEFAULT_STUDENTS, DEFAULT_TEACHERS } from './data/defaultData';
 import type {
   AdminTab,
   AppSettings,
@@ -39,6 +62,7 @@ import type {
   Session,
   Student,
   StudentTab,
+  TeacherAccount,
   ToastItem,
   VocabDeck,
 } from './types';
@@ -48,6 +72,7 @@ import {
   makeWordId,
   normalizeGoogleSheetCsvUrl,
   parseStudentRowsFromText,
+  parseTeacherRowsFromText,
   parseWordRowsFromText,
 } from './utils/helpers';
 
@@ -90,6 +115,7 @@ function buildDecksFromRows(rows: ParsedWordRow[], sourceLabel: string): VocabDe
 function loadPersistedData(): {
   decks: VocabDeck[];
   students: Student[];
+  teachers: TeacherAccount[];
   settings: AppSettings;
 } {
   try {
@@ -102,10 +128,18 @@ function loadPersistedData(): {
           Array.isArray(parsed.students) && parsed.students.length > 0
             ? parsed.students
             : DEFAULT_STUDENTS,
+        teachers:
+          Array.isArray(parsed.teachers) && parsed.teachers.length > 0
+            ? parsed.teachers
+            : DEFAULT_TEACHERS,
         settings: parsed.settings
           ? {
               ...DEFAULT_SETTINGS,
               ...parsed.settings,
+              orgName:
+                !parsed.settings.orgName || /vocabmaster/i.test(String(parsed.settings.orgName))
+                  ? DEFAULT_SETTINGS.orgName
+                  : parsed.settings.orgName,
               liveWordsSheetUrl:
                 parsed.settings.liveWordsSheetUrl || DEFAULT_SETTINGS.liveWordsSheetUrl,
               liveStudentsSheetUrl:
@@ -113,6 +147,8 @@ function loadPersistedData(): {
                 parsed.settings.liveStudentsSheetUrl.includes('1Vj7WtI3h9XxdctmTrxjjRAAY6OQpcO1WbpmGkPxrjIc')
                   ? DEFAULT_SETTINGS.liveStudentsSheetUrl
                   : parsed.settings.liveStudentsSheetUrl,
+              liveTeachersSheetUrl:
+                parsed.settings.liveTeachersSheetUrl || DEFAULT_SETTINGS.liveTeachersSheetUrl,
             }
           : DEFAULT_SETTINGS,
       };
@@ -120,7 +156,12 @@ function loadPersistedData(): {
   } catch {
     // ignore
   }
-  return { decks: DEFAULT_DECKS, students: DEFAULT_STUDENTS, settings: DEFAULT_SETTINGS };
+  return {
+    decks: DEFAULT_DECKS,
+    students: DEFAULT_STUDENTS,
+    teachers: DEFAULT_TEACHERS,
+    settings: DEFAULT_SETTINGS,
+  };
 }
 
 function loadPersistedSession(): Session {
@@ -137,11 +178,12 @@ export default function App() {
   const initial = loadPersistedData();
   const [decks, setDecks] = useState<VocabDeck[]>(initial.decks);
   const [students, setStudents] = useState<Student[]>(initial.students);
+  const [teachers, setTeachers] = useState<TeacherAccount[]>(initial.teachers);
   const [settings, setSettings] = useState<AppSettings>(initial.settings);
   const [session, setSession] = useState<Session>(() => loadPersistedSession());
 
   const [studentTab, setStudentTab] = useState<StudentTab>('decks');
-  const [adminTab, setAdminTab] = useState<AdminTab>('dashboard');
+  const [adminTab, setAdminTab] = useState<AdminTab>('assessment');
   const [activeDeckId, setActiveDeckId] = useState<string>(initial.decks[0]?.id || '');
   const [wrongReviewIds, setWrongReviewIds] = useState<string[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -157,14 +199,14 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ decks, students, settings }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ decks, students, teachers, settings }));
     } catch {
       // ignore
     }
     if (settings.orgName) {
-      document.title = `${settings.orgName} — VocabMaster`;
+      document.title = `${settings.orgName} — VocabMaster (영어과 평가 설계 · 내부 표준화)`;
     }
-  }, [decks, students, settings]);
+  }, [decks, students, teachers, settings]);
 
   const showToast = useCallback(
     (message: string, type: ToastItem['type'] = 'info') => {
@@ -291,8 +333,8 @@ export default function App() {
           return;
         }
 
-        if (state.session.role === 'admin' && state.adminTab !== 'dashboard') {
-          setAdminTab('dashboard');
+        if (state.session.role === 'admin' && state.adminTab !== 'assessment') {
+          setAdminTab('assessment');
           return;
         }
       }
@@ -336,11 +378,18 @@ export default function App() {
     if (stu) showToast(`${stu.group} ${stu.name} 학생, 환영합니다!`, 'success');
   };
 
-  const handleAdminLogin = (level: 'teacher' | 'superadmin') => {
-    const next: Session = { role: 'admin', adminLevel: level };
+  const handleAdminLogin = (
+    level: 'teacher' | 'superadmin',
+    teacherInfo?: { id: string; name: string }
+  ) => {
+    const next: Session = {
+      role: 'admin',
+      adminLevel: level,
+      ...(teacherInfo ? { teacherId: teacherInfo.id, teacherName: teacherInfo.name } : {}),
+    };
     navStackRef.current = [];
     setSession(next);
-    setAdminTab('dashboard');
+    setAdminTab('assessment');
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
       localStorage.removeItem(SESSION_KEY);
@@ -348,7 +397,11 @@ export default function App() {
       // ignore
     }
     showToast(
-      level === 'superadmin' ? '관리자 모드로 로그인했습니다.' : '교사 모드로 로그인했습니다.',
+      level === 'superadmin'
+        ? '관리자 모드로 로그인했습니다.'
+        : teacherInfo
+        ? `${teacherInfo.name} (${teacherInfo.id}) 계정으로 로그인했습니다.`
+        : '교사 모드로 로그인했습니다.',
       'success'
     );
   };
@@ -580,21 +633,59 @@ export default function App() {
     [showToast]
   );
 
-  // Auto-sync on boot from ?sheet=... / ?students=... URL params or saved live URLs
+  const syncTeachersFromSheetUrl = useCallback(
+    async (rawUrl: string, silent = false): Promise<boolean> => {
+      const csvUrl = normalizeGoogleSheetCsvUrl(rawUrl);
+      if (!csvUrl) return false;
+      setIsSyncingSheet(true);
+      try {
+        const sep = csvUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${csvUrl}${sep}_t=${Date.now()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        const rows = parseTeacherRowsFromText(text);
+        if (rows.length === 0) {
+          if (!silent)
+            showToast('시트에서 유효한 교사 명렬을 찾지 못했습니다. [아이디, 비밀번호, 이름, 모둠] 열 구성을 확인해 주세요.', 'warning');
+          return false;
+        }
+        setTeachers(rows);
+        if (!silent) showToast(`구글 시트에서 교사 계정 ${rows.length}개를 반영했습니다.`, 'success');
+        return true;
+      } catch {
+        if (!silent) {
+          showToast(
+            '교사 명렬 시트 동기화에 실패했습니다. 시트에 [교사명렬] 탭이 있고 "링크가 있는 모든 사용자 보기"로 공개되어 있는지 확인해 주세요.',
+            'error'
+          );
+        }
+        return false;
+      } finally {
+        setIsSyncingSheet(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Auto-sync on boot from ?sheet=... / ?students=... / ?teachers=... URL params or saved live URLs
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const paramSheet = params.get('sheet')?.trim() || '';
     const paramStudents = params.get('students')?.trim() || '';
+    const paramTeachers = params.get('teachers')?.trim() || '';
     const paramOrg = params.get('org')?.trim() || '';
     const paramGas = params.get('gas')?.trim() || '';
 
-    if (paramSheet || paramStudents || paramOrg || paramGas) {
+    if (paramSheet || paramStudents || paramTeachers || paramOrg || paramGas) {
       const derivedStudents =
         paramStudents || (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '학생명렬') : '');
+      const derivedTeachers =
+        paramTeachers || (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '교사명렬') : '');
       setSettings((prev) => ({
         ...prev,
         liveWordsSheetUrl: paramSheet || prev.liveWordsSheetUrl,
         liveStudentsSheetUrl: derivedStudents || prev.liveStudentsSheetUrl,
+        liveTeachersSheetUrl: derivedTeachers || prev.liveTeachersSheetUrl,
         orgName: paramOrg || prev.orgName,
         standardizationGasUrl: paramGas || prev.standardizationGasUrl,
       }));
@@ -638,6 +729,14 @@ export default function App() {
     if (studentsUrlToSync) {
       void syncStudentsFromSheetUrl(studentsUrlToSync, true);
     }
+
+    const teachersUrlToSync =
+      paramTeachers ||
+      (paramSheet ? deriveSheetTabCsvUrl(paramSheet, '교사명렬') : '') ||
+      settings.liveTeachersSheetUrl;
+    if (teachersUrlToSync) {
+      void syncTeachersFromSheetUrl(teachersUrlToSync, true);
+    }
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -679,6 +778,20 @@ export default function App() {
     const ok = await syncStudentsFromSheetUrl(normalized, false);
     if (ok) {
       setSettings((prev) => ({ ...prev, liveStudentsSheetUrl: normalized }));
+    }
+  };
+
+  const handleSaveLiveTeachersSheetUrl = async (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      setSettings((prev) => ({ ...prev, liveTeachersSheetUrl: '' }));
+      showToast('실시간 교사 계정 구글 시트 연동이 해제되었습니다. (기본 20개 계정 유지)', 'info');
+      return;
+    }
+    const normalized = normalizeGoogleSheetCsvUrl(trimmed);
+    const ok = await syncTeachersFromSheetUrl(normalized, false);
+    if (ok) {
+      setSettings((prev) => ({ ...prev, liveTeachersSheetUrl: normalized }));
     }
   };
 
@@ -925,11 +1038,11 @@ export default function App() {
   ];
 
   const adminNavItems: { id: AdminTab; label: string; icon: React.FC<{ className?: string }> }[] = [
-    { id: 'dashboard', label: '교사 대시보드', icon: LayoutDashboard },
-    { id: 'resources', label: '단어장 리소스', icon: FileSpreadsheet },
-    { id: 'students', label: '학생 관리', icon: Users },
     { id: 'assessment', label: '평가 설계', icon: ClipboardCheck },
     { id: 'standardization', label: '내부 표준화', icon: Scale },
+    { id: 'dashboard', label: '학반 대시보드', icon: LayoutDashboard },
+    { id: 'resources', label: '단어장 리소스', icon: FileSpreadsheet },
+    { id: 'students', label: '학생 관리', icon: Users },
     { id: 'stats', label: '통계 · 설정', icon: BarChart3 },
   ];
 
@@ -959,6 +1072,7 @@ export default function App() {
         <LoginView
           settings={settings}
           students={students}
+          teachers={teachers}
           onStudentLogin={handleStudentLogin}
           onAdminLogin={handleAdminLogin}
           showToast={showToast}
@@ -972,7 +1086,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (session.role === 'student') navigateStudentTab('decks', { wrongIds: [] });
-                  else navigateAdminTab('dashboard');
+                  else navigateAdminTab('assessment');
                 }}
                 className="flex items-center gap-2.5 text-left min-w-0"
               >
@@ -992,7 +1106,7 @@ export default function App() {
                     {settings.orgName}
                   </div>
                   <div className="hidden sm:block text-[11px] text-slate-500 leading-tight">
-                    VocabMaster 영어 단어 학습 플랫폼
+                    VocabMaster · 영어과 평가 설계 · 내부 표준화
                   </div>
                 </div>
               </button>
@@ -1044,7 +1158,9 @@ export default function App() {
 
               {/* Right Controls */}
               <div className="flex items-center gap-2">
-                {(settings.liveWordsSheetUrl || settings.liveStudentsSheetUrl) && (
+                {(settings.liveWordsSheetUrl ||
+                  settings.liveStudentsSheetUrl ||
+                  settings.liveTeachersSheetUrl) && (
                   <button
                     type="button"
                     disabled={isSyncingSheet}
@@ -1055,8 +1171,11 @@ export default function App() {
                       if (settings.liveStudentsSheetUrl) {
                         await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
                       }
+                      if (settings.liveTeachersSheetUrl) {
+                        await syncTeachersFromSheetUrl(settings.liveTeachersSheetUrl, false);
+                      }
                     }}
-                    title="연결된 구글 시트에서 최신 영단어·학생명렬 불러오기"
+                    title="연결된 구글 시트에서 최신 영단어·학생명렬·교사명렬 불러오기"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-bold text-[#005596] disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
@@ -1086,6 +1205,8 @@ export default function App() {
                     <span>
                       {session.role === 'admin' && session.adminLevel === 'superadmin'
                         ? '관리자 모드'
+                        : session.role === 'admin' && session.teacherName
+                        ? `${session.teacherName}${session.teacherId ? ` (${session.teacherId})` : ''}`
                         : '교사 모드'}
                     </span>
                   )}
@@ -1159,6 +1280,13 @@ export default function App() {
 
           {/* Main Content */}
           <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="max-w-4xl mx-auto px-4 py-16 text-center text-sm font-bold text-slate-500">
+                  화면을 불러오는 중입니다...
+                </div>
+              }
+            >
             {session.role === 'student' && currentStudent ? (
               <>
                 {studentTab === 'decks' && (
@@ -1266,6 +1394,7 @@ export default function App() {
                     decks={decks}
                     settings={settings}
                     showToast={showToast}
+                    onGoToStandardization={() => navigateAdminTab('standardization')}
                   />
                 )}
                 {adminTab === 'standardization' && (
@@ -1273,11 +1402,16 @@ export default function App() {
                     settings={settings}
                     onUpdateSettings={(next) => setSettings(next)}
                     showToast={showToast}
+                    onGoToAssessment={() => navigateAdminTab('assessment')}
+                    currentTeacherName={
+                      session.role === 'admin' ? session.teacherName : undefined
+                    }
                   />
                 )}
                 {adminTab === 'stats' && (
                   <AdminStatsView
                     students={students}
+                    teachers={teachers}
                     decks={decks}
                     settings={settings}
                     isSyncingSheet={isSyncingSheet}
@@ -1297,16 +1431,23 @@ export default function App() {
                         await syncStudentsFromSheetUrl(settings.liveStudentsSheetUrl, false);
                       }
                     }}
+                    onSaveLiveTeachersSheetUrl={handleSaveLiveTeachersSheetUrl}
+                    onSyncLiveTeachersNow={async () => {
+                      if (settings.liveTeachersSheetUrl) {
+                        await syncTeachersFromSheetUrl(settings.liveTeachersSheetUrl, false);
+                      }
+                    }}
                     onResetAllData={handleResetAllData}
                     showToast={showToast}
                   />
                 )}
               </>
             )}
+            </Suspense>
           </main>
 
           <footer className="no-print border-t border-[#DCE1E7] bg-white py-4 px-4 text-center text-xs text-slate-500">
-            <strong>VocabMaster</strong> · {settings.orgName} · 범용 영어 단어 학습 플랫폼
+            <strong>VocabMaster</strong> · {settings.orgName} · 대구미래역량교육과정 영어과 평가 설계 · 내부 표준화 · 어휘 학습 플랫폼
           </footer>
         </>
       )}

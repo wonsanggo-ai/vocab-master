@@ -55,6 +55,13 @@ export interface Student {
   quizHistory: QuizAttempt[];
 }
 
+export interface TeacherAccount {
+  id: string;
+  password: string;
+  name: string;
+  team?: string;
+}
+
 export interface AppSettings {
   orgName: string;
   orgLogo: string; // Data URL (uploaded image) or external image URL
@@ -67,12 +74,13 @@ export interface AppSettings {
   ttsRate: number;
   liveWordsSheetUrl: string;
   liveStudentsSheetUrl: string;
+  liveTeachersSheetUrl?: string; // 구글 시트 '교사명렬' 탭 CSV URL
   standardizationGasUrl?: string; // 학교별 사본 시트 Apps Script 웹 앱 URL (내부 표준화 드라이브/시트 동기화)
 }
 
 export type Session =
   | { role: 'student'; studentId: string }
-  | { role: 'admin'; adminLevel: 'teacher' | 'superadmin' }
+  | { role: 'admin'; adminLevel: 'teacher' | 'superadmin'; teacherId?: string; teacherName?: string }
   | null;
 
 export type StudentTab = 'decks' | 'study' | 'quiz' | 'assessment' | 'ranking';

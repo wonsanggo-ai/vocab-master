@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeft,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,17 +13,28 @@ import {
   Code2,
   Copy,
   Download,
+  FileJson,
+  FileText,
+  Lightbulb,
   Link2,
   Loader2,
+  MessageSquareText,
   Plus,
   Printer,
   RefreshCw,
   Save,
   Scale,
+  Sparkles,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { computeDefaultLevelScores, CURRICULUM_SUBJECTS } from '../data/curriculumData';
+import {
+  mapSampleBankToRubric,
+  STANDARDIZATION_SAMPLE_BANKS,
+  type StandardizationSampleBank,
+} from '../data/standardizationSamples';
 import type {
   AppSettings,
   AssessmentDesignPlan,
@@ -31,6 +44,18 @@ import type {
   StandardizationSession,
   TaskSpecificRubricRow,
 } from '../types';
+import { evaluateStandardizationSession } from '../utils/assessmentFeedback';
+import {
+  downloadJsonFile,
+  mergeStandardizationSessions,
+  openStandardizationMinutesWindow,
+} from '../utils/documentExports';
+import {
+  GEMINI_API_KEY_STORAGE,
+  loadSavedGeminiModel,
+  requestAiStandardizationFeedback,
+  type AiStandardizationCoachingFeedback,
+} from '../utils/geminiApi';
 import { downloadCsvFile } from '../utils/helpers';
 import {
   loadSessionsFromDriveSheet,
@@ -48,6 +73,8 @@ interface AdminStandardizationViewProps {
   settings: AppSettings;
   onUpdateSettings: (next: AppSettings) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+  onGoToAssessment?: () => void;
+  currentTeacherName?: string;
 }
 
 const BAND_META: {
@@ -139,6 +166,29 @@ function createDefaultSession(
     bandNotes: '',
   }));
 
+  // Preload realistic handwritten written calibration bank by default for written tasks
+  const matchedBank =
+    format === 'written'
+      ? STANDARDIZATION_SAMPLE_BANKS.find(
+          (b) => b.format === 'written' && b.schoolLevel === plan.schoolLevel
+        ) || STANDARDIZATION_SAMPLE_BANKS.find((b) => b.format === 'written')
+      : undefined;
+
+  if (matchedBank) {
+    return {
+      id: `${plan.id}__${format}`,
+      updatedAt: new Date().toISOString(),
+      planId: plan.id,
+      planTitle: plan.title,
+      taskFormat: format,
+      taskTitle: task.title,
+      teachers: [...matchedBank.teachers],
+      taskSpecificRubric,
+      samples: mapSampleBankToRubric(matchedBank, task.rubric),
+      generalAgreementNote: matchedBank.generalAgreementNote,
+    };
+  }
+
   const defaultScoresFor = (levelIdx: number) => {
     const map: Record<string, number> = {};
     for (const r of task.rubric) {
@@ -197,6 +247,8 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
   settings,
   onUpdateSettings,
   showToast,
+  onGoToAssessment,
+  currentTeacherName,
 }) => {
   const [plans, setPlans] = useState<AssessmentDesignPlan[]>(() => loadAvailablePlans());
   const [selectedPlanId, setSelectedPlanId] = useState<string>(() => plans[0]?.id || '');
@@ -206,6 +258,11 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
   );
   const [newTeacherName, setNewTeacherName] = useState('');
   const [activeSampleIdx, setActiveSampleIdx] = useState(0);
+  const [isLoadingAiStd, setIsLoadingAiStd] = useState(false);
+  const [aiStdFeedback, setAiStdFeedback] = useState<AiStandardizationCoachingFeedback | null>(null);
+  const [showSampleBankDrawer, setShowSampleBankDrawer] = useState(false);
+  const jsonImportModeRef = useRef<'merge' | 'replace'>('merge');
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Google Drive / Apps Script sync UI state
   const [gasUrlInput, setGasUrlInput] = useState(settings.standardizationGasUrl || '');
@@ -235,6 +292,47 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     () => (selectedPlan ? getTaskFromPlan(selectedPlan, selectedFormat) : null),
     [selectedPlan, selectedFormat]
   );
+
+  const stdDiagnostic = useMemo(
+    () => (session ? evaluateStandardizationSession(session) : null),
+    [session]
+  );
+
+  const handleRequestAiStdFeedback = async () => {
+    if (!selectedPlan || !session || !stdDiagnostic) return;
+    let savedKey = '';
+    try {
+      savedKey = localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+    } catch {
+      // ignore
+    }
+    if (!savedKey.trim()) {
+      showToast(
+        'AI 표준화 컨설팅을 이용하려면 [평가 설계] 탭 상단의 [AI 코칭 API (선택)]에서 Gemini API 키를 먼저 설정해 주세요.',
+        'warning'
+      );
+      return;
+    }
+    setIsLoadingAiStd(true);
+    try {
+      const res = await requestAiStandardizationFeedback({
+        apiKey: savedKey,
+        model: loadSavedGeminiModel(),
+        plan: selectedPlan,
+        session,
+        diagnostic: stdDiagnostic,
+      });
+      setAiStdFeedback(res);
+      showToast('내부 표준화 경계 기준 및 채점 눈맞춤 컨설팅 피드백이 도착했습니다.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'AI 표준화 피드백 요청 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setIsLoadingAiStd(false);
+    }
+  };
 
   const saveSession = (next: StandardizationSession, toastMsg?: string) => {
     const updated = { ...next, updatedAt: new Date().toISOString() };
@@ -496,17 +594,97 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     showToast('과제특수 채점 기준표 CSV 파일이 다운로드되었습니다.', 'success');
   };
 
-  if (!selectedPlan || !session || !currentTask) {
+  const handleLoadSampleBank = (bank: StandardizationSampleBank) => {
+    if (!session || !currentTask) return;
+    const mappedSamples = mapSampleBankToRubric(bank, currentTask.rubric);
+    const mergedTeachers = Array.from(new Set([...bank.teachers, ...session.teachers]));
+    saveSession(
+      {
+        ...session,
+        teachers: mergedTeachers,
+        samples: mappedSamples,
+        generalAgreementNote: bank.generalAgreementNote,
+      },
+      `「${bank.title}」 표본 답안 ${mappedSamples.length}편(경계 사례 포함)을 불러왔습니다.`
+    );
+    setActiveSampleIdx(0);
+    setShowSampleBankDrawer(false);
+  };
+
+  const handleExportSessionJson = () => {
+    if (!session) return;
+    const safeTitle = session.taskTitle.replace(/[\\/:*?"<>|]/g, '_');
+    downloadJsonFile(`내부표준화_공유세션_${safeTitle}.json`, stripLocalDataUrls(session));
+    showToast('동학년 공유용 내부 표준화 JSON 파일이 다운로드되었습니다.', 'success');
+  };
+
+  const handleTriggerJsonImport = (mode: 'merge' | 'replace') => {
+    jsonImportModeRef.current = mode;
+    jsonFileInputRef.current?.click();
+  };
+
+  const handleJsonFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !session) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as StandardizationSession;
+      if (!parsed || !Array.isArray(parsed.samples) || !Array.isArray(parsed.teachers)) {
+        showToast('올바른 내부 표준화 세션 JSON 파일이 아닙니다.', 'error');
+        return;
+      }
+      if (jsonImportModeRef.current === 'merge') {
+        const res = mergeStandardizationSessions(session, parsed);
+        saveSession(
+          res.merged,
+          `동학년 채점 병합 완료! 신규 교사 ${res.addedTeachers.length}명, 병합 표본 ${res.mergedSampleCount}편, 추가 표본 ${res.addedSampleCount}편.`
+        );
+      } else {
+        saveSession(
+          {
+            ...parsed,
+            id: session.id,
+            planId: session.planId,
+            updatedAt: new Date().toISOString(),
+          },
+          `세션 파일("${file.name}")을 불러왔습니다.`
+        );
+        setActiveSampleIdx(0);
+      }
+    } catch {
+      showToast('JSON 파일을 읽는 중 오류가 발생했습니다.', 'error');
+    }
+  };
+
+  const handleOpenMinutes = () => {
+    if (!session || !selectedPlan || !stdDiagnostic) return;
+    const ok = openStandardizationMinutesWindow(session, selectedPlan, stdDiagnostic, settings.orgName);
+    if (!ok) {
+      showToast('팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 시도해 주세요.', 'warning');
+    }
+  };
+
+  if (!selectedPlan || !session || !currentTask || !stdDiagnostic) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
-        <div className="bg-white rounded-2xl border border-[#DCE1E7] p-8 text-center space-y-3">
+        <div className="bg-white rounded-2xl border border-[#DCE1E7] p-8 text-center space-y-4">
           <Scale className="w-8 h-8 text-[#005596] mx-auto" />
           <h1 className="text-lg font-extrabold text-[#1B365D]">
             먼저 [평가 설계] 탭에서 수행평가 계획을 열어 주세요
           </h1>
           <p className="text-xs sm:text-sm text-slate-600">
-            평가 설계 스튜디오에서 수행평가 설계서를 작성하면 해당 채점 기준표를 바탕으로 내부 표준화를 진행할 수 있습니다.
+            교사 주도 평가 설계 스튜디오에서 수행평가 설계서를 작성하면 해당 채점 기준표를 바탕으로 동학년 내부 표준화를 진행할 수 있습니다.
           </p>
+          {onGoToAssessment && (
+            <button
+              type="button"
+              onClick={onGoToAssessment}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-extrabold transition"
+            >
+              <ArrowLeft className="w-4 h-4" /> [평가 설계] 스튜디오로 이동
+            </button>
+          )}
         </div>
       </div>
     );
@@ -520,17 +698,26 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-bold text-sky-100">
               <Scale className="w-3.5 h-3.5" />
-              INTERNAL STANDARDIZATION · 과제특수 채점 기준표
+              INTERNAL STANDARDIZATION · 대구미래역량 Ⅳ-3 일관된 평가 준거
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-              수행평가 내부 표준화 스튜디오
+              수행평가 내부 표준화 · 채점 신뢰도 스튜디오
             </h1>
             <p className="text-xs sm:text-sm text-sky-100/90 max-w-2xl">
-              일반적 채점 기준표를 바탕으로 <strong>세부 채점 기준표(과제특수 채점 기준표)</strong>를 작성하고,
-              여러 교사가 표본 답안을 공동 가채점하며 <strong>밴드별 특성 메모와 채점 합의</strong>를 기록합니다.
+              일반적 채점 기준표를 바탕으로 <strong>과제특수 채점 기준표</strong>를 명문화하고,
+              동학년 교사들이 표본 답안을 공동 가채점하며 <strong>채점 편차 분석·경계 기준 합의</strong>를 기록합니다.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onGoToAssessment && (
+              <button
+                type="button"
+                onClick={onGoToAssessment}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-xs font-bold"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> 평가 설계
+              </button>
+            )}
             <button
               type="button"
               onClick={handleRefreshPlans}
@@ -557,10 +744,17 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
             </button>
             <button
               type="button"
+              onClick={handleOpenMinutes}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold"
+            >
+              <FileText className="w-3.5 h-3.5" /> 표준화 협의록 인쇄/PDF
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white text-[#1B365D] hover:bg-sky-50 text-xs font-extrabold"
             >
-              <Printer className="w-3.5 h-3.5" /> 인쇄/PDF
+              <Printer className="w-3.5 h-3.5" /> 화면 인쇄
             </button>
           </div>
         </div>
@@ -605,6 +799,136 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Teacher Collaboration (JSON Export/Merge) & Sample Answer Bank Bar */}
+      <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs overflow-hidden">
+        <input
+          ref={jsonFileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={handleJsonFileSelected}
+        />
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-indigo-50/50">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+              <BookOpen className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold text-[#1B365D]">
+                모의 채점 표본 뱅크 (4수준+경계 사례) · 동학년 JSON 채점 병합
+              </div>
+              <p className="text-[11px] text-slate-600">
+                실제 학생 영어 답안 뱅크로 교과협의회 모의 채점을 진행하거나, 교사별 JSON 채점 파일을 하나로 병합해 편차를 즉시 분석하세요.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {currentTeacherName && !session.teachers.includes(currentTeacherName) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultScoreMap: Record<string, number> = {};
+                  for (const row of session.taskSpecificRubric) {
+                    defaultScoreMap[row.criterionId] = row.points;
+                  }
+                  saveSession(
+                    {
+                      ...session,
+                      teachers: [...session.teachers, currentTeacherName],
+                      samples: session.samples.map((s) => ({
+                        ...s,
+                        scoresByTeacher: {
+                          ...s.scoresByTeacher,
+                          [currentTeacherName]: { ...defaultScoreMap },
+                        },
+                      })),
+                    },
+                    `현재 로그인한 "${currentTeacherName}" 채점 열을 추가했습니다.`
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold"
+              >
+                <Plus className="w-3.5 h-3.5" /> 내 이름({currentTeacherName}) 채점 열 추가
+              </button>
+            )}
+            {STANDARDIZATION_SAMPLE_BANKS.filter((b) => b.format === 'written').map((bank) => (
+              <button
+                key={bank.id}
+                type="button"
+                onClick={() => handleLoadSampleBank(bank)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#005596] hover:bg-[#1B365D] text-white text-xs font-extrabold"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                {bank.schoolLevel === 'middle' ? '중학교 손글씨 (5편)' : '고등학교 손글씨 (5편)'}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowSampleBankDrawer((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-[#1B365D] text-xs font-extrabold"
+            >
+              전체 표본 ({STANDARDIZATION_SAMPLE_BANKS.length})
+              {showSampleBankDrawer ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportSessionJson}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold"
+            >
+              <FileJson className="w-3.5 h-3.5 text-indigo-600" /> JSON 내보내기
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTriggerJsonImport('merge')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+              title="동학년 교사가 보낸 JSON 파일의 채점 점수를 현재 세션에 합칩니다"
+            >
+              <Upload className="w-3.5 h-3.5" /> 동료 채점 병합
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTriggerJsonImport('replace')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-600 text-[11px] font-bold"
+            >
+              JSON 불러오기
+            </button>
+          </div>
+        </div>
+
+        {showSampleBankDrawer && (
+          <div className="p-5 border-t border-indigo-100 bg-white grid grid-cols-1 md:grid-cols-3 gap-3">
+            {STANDARDIZATION_SAMPLE_BANKS.map((bank) => (
+              <div
+                key={bank.id}
+                className="rounded-xl border border-slate-200 hover:border-[#005596] bg-slate-50/70 p-4 flex flex-col justify-between gap-3 transition"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">
+                      {bank.badge}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      {bank.format === 'written' ? '논술형' : '구술형'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-extrabold text-[#1B365D] leading-snug">
+                    {bank.title}
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">{bank.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleLoadSampleBank(bank)}
+                  className="w-full py-2 rounded-lg bg-[#005596] hover:bg-[#1B365D] text-white text-xs font-extrabold transition"
+                >
+                  현재 루브릭에 이 표본 뱅크 적용
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Google Drive & Sheet Sync Bar (School-Independent via Copied Sheet Apps Script) */}
@@ -784,6 +1108,192 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                 <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto max-h-64 leading-relaxed">
                   {STANDARDIZATION_APPS_SCRIPT_CODE}
                 </pre>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Real-Time Standardization Diagnostic & Rater Calibration Feedback Panel */}
+      <section className="no-print bg-white rounded-2xl border border-[#DCE1E7] shadow-xs p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-extrabold text-[#005596] uppercase tracking-wider">
+                STANDARDIZATION READINESS &amp; CALIBRATION FEEDBACK
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-black ${
+                  stdDiagnostic.overallScore >= 85
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : stdDiagnostic.overallScore >= 60
+                    ? 'bg-sky-100 text-[#005596]'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                표준화 준비도 {stdDiagnostic.overallScore}점
+              </span>
+            </div>
+            <h2 className="text-base font-extrabold text-[#1B365D]">
+              내부 표준화 실시간 진단 · 교사 간 채점 신뢰도 피드백
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={isLoadingAiStd}
+            onClick={handleRequestAiStdFeedback}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-extrabold disabled:opacity-50 transition"
+          >
+            {isLoadingAiStd ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+            )}
+            AI 표준화 경계 기준 컨설팅 (선택)
+          </button>
+        </div>
+
+        {/* KPI & Band Coverage Row */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1">
+            <div className="text-[11px] font-bold text-slate-500">과제특수 채점 기준 구체화율</div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-lg font-black text-[#1B365D]">
+                {stdDiagnostic.specCompletionPct}%
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500">
+                경계 메모 {stdDiagnostic.bandNoteCount}/{session.taskSpecificRubric.length}개
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+              <div
+                className="h-full bg-[#005596] rounded-full"
+                style={{ width: `${stdDiagnostic.specCompletionPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-500">
+              수준별 앵커(Anchor) 표본 확보 ({stdDiagnostic.coveredBands.length}/4 밴드)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {BAND_META.map((b) => {
+                const covered = stdDiagnostic.coveredBands.includes(b.id);
+                return (
+                  <span
+                    key={b.id}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                      covered
+                        ? b.badgeCls
+                        : 'bg-white border border-dashed border-slate-300 text-slate-400'
+                    }`}
+                  >
+                    {covered ? '✓ ' : ''}
+                    {b.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-500">
+              교사별 가채점 경향 (전체 평균 대비 편차)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {stdDiagnostic.teacherBiasStats.map((st) => {
+                const badgeCls =
+                  st.tendencyLabel === '평균 부합'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : st.tendencyLabel === '엄격 경향'
+                    ? 'bg-indigo-100 text-indigo-800'
+                    : 'bg-amber-100 text-amber-900';
+                return (
+                  <span
+                    key={st.teacherName}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-bold ${badgeCls}`}
+                    title={`평균 ${st.avgScore}점 (전체 평균 대비 ${st.deltaFromMean >= 0 ? '+' : ''}${st.deltaFromMean}점)`}
+                  >
+                    {st.teacherName} {st.avgScore}점 ({st.tendencyLabel})
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Rule-Based Diagnostic Feedback Items */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {stdDiagnostic.items.map((item) => {
+            const cls =
+              item.severity === 'pass'
+                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                : item.severity === 'warn'
+                ? 'bg-rose-50/80 border-rose-200 text-rose-950'
+                : 'bg-amber-50/70 border-amber-200 text-amber-950';
+            return (
+              <div key={item.id} className={`rounded-xl border p-3 space-y-1 text-xs ${cls}`}>
+                <div className="flex items-start gap-1.5 font-extrabold">
+                  {item.severity === 'pass' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : item.severity === 'warn' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-snug">{item.title}</span>
+                </div>
+                <p className="text-[11px] leading-relaxed opacity-90 pl-5">{item.detail}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Optional AI Standardization Consulting Feedback */}
+        {aiStdFeedback && (
+          <div className="rounded-xl bg-sky-50/70 border border-sky-200 p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-extrabold text-[#1B365D]">
+                <MessageSquareText className="w-4 h-4 text-[#005596]" />
+                AI 내부 표준화 컨설팅 피드백 (협의회 참고용 · 자동 덮어쓰기 없음)
+              </div>
+              <span className="text-[10px] text-slate-500">{aiStdFeedback.generatedAt}</span>
+            </div>
+            <p className="text-slate-800 font-medium leading-relaxed">{aiStdFeedback.summary}</p>
+            {aiStdFeedback.boundarySuggestions.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {aiStdFeedback.boundarySuggestions.map((b, i) => (
+                  <div key={i} className="rounded-xl bg-white border border-sky-200 p-3 space-y-1">
+                    <div className="font-extrabold text-[#005596]">[{b.element}] 경계 기준 제안</div>
+                    <div className="text-[11px] text-slate-600">• 모호 지점: {b.issue}</div>
+                    <div className="text-[11px] font-semibold text-slate-800">
+                      • 추천 규칙: {b.suggestedBoundaryRule}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {aiStdFeedback.raterCalibrationNotes.length > 0 && (
+                <div className="rounded-xl bg-white/80 border border-slate-200 p-3 space-y-1">
+                  <div className="font-extrabold text-[#1B365D]">교사 간 채점 눈맞춤(Calibration) 조언</div>
+                  <ul className="list-disc list-inside text-[11px] text-slate-700 space-y-0.5">
+                    {aiStdFeedback.raterCalibrationNotes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiStdFeedback.discussionQuestions.length > 0 && (
+                <div className="rounded-xl bg-white/80 border border-slate-200 p-3 space-y-1">
+                  <div className="font-extrabold text-[#1B365D]">동학년 교과협의회 토의 안건</div>
+                  <ul className="list-disc list-inside text-[11px] text-slate-700 space-y-0.5">
+                    {aiStdFeedback.discussionQuestions.map((q, i) => (
+                      <li key={i}>{q}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
           </div>

@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
-import { BookOpen, GraduationCap, LogIn, ShieldCheck, Sparkles, Volume2 } from 'lucide-react';
-import type { AppSettings, Student } from '../types';
+import { BookOpen, ClipboardCheck, GraduationCap, LogIn, Scale, ShieldCheck } from 'lucide-react';
+import type { AppSettings, Student, TeacherAccount } from '../types';
 
 interface LoginViewProps {
   settings: AppSettings;
   students: Student[];
+  teachers: TeacherAccount[];
   onStudentLogin: (studentId: string, remember: boolean) => void;
-  onAdminLogin: (level: 'teacher' | 'superadmin') => void;
+  onAdminLogin: (
+    level: 'teacher' | 'superadmin',
+    teacherInfo?: { id: string; name: string }
+  ) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
   settings,
   students,
+  teachers,
   onStudentLogin,
   onAdminLogin,
   showToast,
@@ -42,14 +47,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const handleAdminSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const id = adminId.trim();
+    const normId = id.replace(/\s+/g, '').toLowerCase();
     const pw = adminPw.trim();
     if (id === settings.superAdminId && pw === settings.superAdminPw) {
-      onAdminLogin('superadmin');
-    } else if (id === settings.adminId && pw === settings.adminPw) {
-      onAdminLogin('teacher');
-    } else {
-      showToast('교사 또는 관리자 아이디/비밀번호가 올바르지 않습니다.', 'error');
+      onAdminLogin('superadmin', { id: settings.superAdminId, name: '관리자' });
+      return;
     }
+    const matchedTeacher = teachers.find(
+      (t) => t.id.replace(/\s+/g, '').toLowerCase() === normId
+    );
+    if (matchedTeacher && matchedTeacher.password === pw) {
+      onAdminLogin('teacher', { id: matchedTeacher.id, name: matchedTeacher.name });
+      return;
+    }
+    if (id === settings.adminId && pw === settings.adminPw) {
+      onAdminLogin('teacher', { id: settings.adminId, name: '대표 교사' });
+      return;
+    }
+    showToast('교사 또는 관리자 아이디/비밀번호가 올바르지 않습니다.', 'error');
   };
 
   return (
@@ -74,13 +89,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 )}
                 <div>
                   <div className="text-xs font-bold tracking-[0.16em] uppercase text-sky-200">
-                    UNIVERSAL ENGLISH VOCABULARY
+                    ENGLISH ASSESSMENT &amp; STANDARDIZATION
                   </div>
                   <div className="text-sm font-extrabold text-white">{settings.orgName}</div>
                 </div>
               </div>
               <span className="px-2.5 py-1 rounded-md bg-white/10 border border-white/15 text-[11px] font-semibold text-sky-100">
-                학급 · 그룹 운영형
+                대구미래역량교육과정 (2026)
               </span>
             </div>
 
@@ -88,16 +103,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
               {settings.orgName}
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-              영어 단어 학습 플랫폼
+              영어과 평가 설계 · 내부 표준화
               <br />
               <span className="text-sky-200 text-2xl sm:text-3xl font-bold">
-                보카마스터 (VocabMaster)
+                VocabMaster
               </span>
             </h1>
             <p className="mt-4 text-slate-200 text-sm leading-relaxed">
-              단어·발음·품사·예문을 <strong>구글 스프레드시트</strong>와 실시간으로 연동해 학급·그룹 단위로
-              운영합니다. 플래시카드 집중모드로 암기하고, <strong>스펠링·받아쓰기·예문 빈칸</strong> 테스트를
-              통과해 마스터 뱃지와 랭킹에 도전하세요.
+              <strong>대구미래역량교육과정 영어과(중학교·고등학교 공통영어1·2)</strong>를 기반으로 교사가
+              직접 5단계(Step-by-Step)로 수행평가를 설계하고, <strong>실시간 교육과정 정합성 피드백</strong>과
+              동학년 <strong>과제특수 채점 기준표 · 공동 가채점 내부 표준화</strong>를 운영합니다.
             </p>
           </div>
 
@@ -105,31 +120,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="p-3 rounded-xl bg-white/10 border border-white/10">
                 <div className="text-xs font-extrabold text-sky-200 flex items-center gap-1">
-                  <Volume2 className="w-3.5 h-3.5" /> 집중모드 · 원어민 TTS
+                  <ClipboardCheck className="w-3.5 h-3.5" /> 5단계 교사 평가 설계
                 </div>
                 <div className="text-[11px] text-slate-200 mt-1 leading-relaxed">
-                  미국/영국 발음 듣기, 자동전환 집중모드, 카드 섞기 지원
+                  성취기준·핵심개념·3층위 질문·4수준 채점 기준표 단계별 설계 &amp; 실시간 코칭
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-white/10 border border-white/10">
                 <div className="text-xs font-extrabold text-sky-200 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5" /> 4종 영어 특화 퀴즈
+                  <Scale className="w-3.5 h-3.5" /> 동학년 내부 표준화
                 </div>
                 <div className="text-[11px] text-slate-200 mt-1 leading-relaxed">
-                  객관식, 스펠링 타이핑, 듣기 받아쓰기, 예문 빈칸 채우기
+                  과제특수 채점 기준 명문화, 표본 답안 공동 가채점 편차·경향 분석 및 HWPX 출력
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-white/10 border border-white/10">
                 <div className="text-xs font-extrabold text-sky-200 flex items-center gap-1">
-                  <BookOpen className="w-3.5 h-3.5" /> 교사 대시보드 · 시트
+                  <BookOpen className="w-3.5 h-3.5" /> 연계 어휘 · 평가 안내
                 </div>
                 <div className="text-[11px] text-slate-200 mt-1 leading-relaxed">
-                  학반별 진도 추적, 구글 시트/CSV 일괄 등록 및 현황 내보내기
+                  단원 연계 단어장 암기·4종 퀴즈 및 학생용 수행평가 사전 안내·자기점검 지원
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-300 pt-2 border-t border-white/10">
-              <span>학교 · 학원 · 스터디 그룹 어디서나 바로 사용</span>
+              <span>교사 전문성 기반 수업·평가 일체화 &amp; 채점 신뢰도 플랫폼</span>
               <span className="font-bold text-white">{settings.orgName}</span>
             </div>
           </div>
@@ -258,12 +273,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 <ShieldCheck className="w-4 h-4" /> 교사 · 관리자 대시보드 입장
               </button>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed">
-                교사·관리자 전용 계정으로 로그인하면{' '}
-                <strong className="text-slate-800">
-                  담당 학반 대시보드, 단어장 리소스 편집, 학생 명렬 및 설정 관리
-                </strong>{' '}
-                기능을 이용할 수 있습니다.
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-[#DCE1E7] text-xs text-slate-600 leading-relaxed space-y-1">
+                <div>
+                  교사·관리자 전용 계정으로 로그인하면{' '}
+                  <strong className="text-slate-800">
+                    5단계 수행평가 설계·실시간 피드백, 동학년 내부 표준화(과제특수 기준·공동 가채점),
+                    학반 대시보드 및 단어장 관리
+                  </strong>{' '}
+                  기능을 이용할 수 있습니다.
+                </div>
+                <div className="text-[11px] text-[#005596] font-semibold">
+                  연수·실습 교사 계정: <code>teacher1</code> ~ <code>teacher20</code> (또는 <code>teacher</code>) · 비밀번호 <code>1234</code>
+                </div>
               </div>
             </form>
           )}

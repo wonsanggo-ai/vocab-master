@@ -1,4 +1,4 @@
-import type { AppSettings, Student, VocabDeck } from '../types';
+import type { AppSettings, Student, TeacherAccount, VocabDeck } from '../types';
 
 export const LEVEL_STYLES: Record<string, { bg: string; text: string; border: string; accent: string }> = {
   '초등·기초': { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', accent: '#059669' },
@@ -23,7 +23,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
     'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv&sheet=%EB%8B%A8%EC%96%B4%EC%9E%A5',
   liveStudentsSheetUrl:
     'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv&sheet=%ED%95%99%EC%83%9D%EB%AA%85%EB%A0%AC',
+  liveTeachersSheetUrl:
+    'https://docs.google.com/spreadsheets/d/1r05-84xvhgkMnGnosDtUM_h8zrEX51fosuQjhbRKxIQ/gviz/tq?tqx=out:csv&sheet=%EA%B5%90%EC%82%AC%EB%AA%85%EB%A0%AC',
 };
+
+export const DEFAULT_TEACHERS: TeacherAccount[] = Array.from({ length: 20 }, (_, i) => {
+  const num = i + 1;
+  const teamNum = Math.floor(i / 4) + 1;
+  return {
+    id: `teacher${num}`,
+    password: '1234',
+    name: `교사 ${num}`,
+    team: `${teamNum}조`,
+  };
+});
 
 export const DEFAULT_DECKS: VocabDeck[] = [
   {

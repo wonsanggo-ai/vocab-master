@@ -1,4 +1,4 @@
-import type { ParsedStudentRow, ParsedWordRow, Student, VocabDeck, VocabWord } from '../types';
+import type { ParsedStudentRow, ParsedWordRow, Student, TeacherAccount, VocabDeck, VocabWord } from '../types';
 
 export function speakEnglish(text: string, accent: 'en-US' | 'en-GB' = 'en-US', rate = 0.95): boolean {
   const clean = String(text || '').trim();
@@ -350,6 +350,56 @@ export function parseStudentRowsFromText(text: string): ParsedStudentRow[] {
     const password = (r[pwIdx >= 0 ? pwIdx : 4] || '').trim();
     if (!id || !name) continue;
     parsed.push({ id, name, group, classNum, password });
+  }
+  return parsed;
+}
+
+export function parseTeacherRowsFromText(text: string): TeacherAccount[] {
+  const rows = parseDelimitedText(text);
+  if (rows.length === 0) return [];
+  const header = rows[0].map((h) => h.replace(/\s+/g, '').toLowerCase());
+  const hasHeader = header.some(
+    (h) =>
+      h.includes('아이디') ||
+      h.includes('교사') ||
+      h.includes('이름') ||
+      h.includes('성명') ||
+      h === 'id' ||
+      h === 'name'
+  );
+  const dataRows = hasHeader ? rows.slice(1) : rows;
+
+  const idIdx = hasHeader
+    ? header.findIndex((h) => h.includes('아이디') || h === 'id' || h === 'teacherid')
+    : 0;
+  const pwIdx = hasHeader
+    ? header.findIndex((h) => h.includes('비밀번호') || h.includes('비번') || h.includes('password') || h === 'pw')
+    : 1;
+  const nameIdx = hasHeader
+    ? header.findIndex((h) => h.includes('이름') || h.includes('성명') || h.includes('교사명') || h === 'name')
+    : 2;
+  const teamIdx = hasHeader
+    ? header.findIndex((h) => h.includes('모둠') || h.includes('소속') || h.includes('조') || h.includes('팀') || h === 'team' || h === 'group')
+    : 3;
+
+  const parsed: TeacherAccount[] = [];
+  const seen = new Set<string>();
+  for (const r of dataRows) {
+    const rawId = (r[idIdx >= 0 ? idIdx : 0] || '').trim();
+    if (!rawId) continue;
+    const normKey = rawId.replace(/\s+/g, '').toLowerCase();
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+
+    const password = (r[pwIdx >= 0 ? pwIdx : 1] || '1234').trim() || '1234';
+    const name = (r[nameIdx >= 0 ? nameIdx : 2] || rawId).trim() || rawId;
+    const team = (r[teamIdx >= 0 ? teamIdx : 3] || '').trim();
+    parsed.push({
+      id: rawId.replace(/\s+/g, ''),
+      password,
+      name,
+      ...(team ? { team } : {}),
+    });
   }
   return parsed;
 }
