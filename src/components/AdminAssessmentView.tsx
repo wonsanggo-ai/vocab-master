@@ -3272,17 +3272,17 @@ export const AdminAssessmentView: React.FC<AdminAssessmentViewProps> = ({
               </div>
 
               {/* Next Step Bridge: Export & Go to Internal Standardization */}
-              <div className="no-print rounded-2xl bg-gradient-to-r from-sky-50 to-indigo-50 border border-sky-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
+              <div className="no-print rounded-2xl bg-gradient-to-r from-sky-50 to-indigo-50 border border-sky-200 p-4 sm:p-5 flex flex-col gap-3.5">
+                <div className="space-y-1">
                   <div className="text-sm font-extrabold text-[#1B365D] flex items-center gap-1.5">
-                    <Scale className="w-4 h-4 text-[#005596]" />
-                    다음 단계 · 동학년 내부 표준화 (과제특수 채점 기준표 &amp; 공동 가채점)
+                    <Scale className="w-4 h-4 text-[#005596] shrink-0" />
+                    <span>다음 단계 · 동학년 내부 표준화 (과제특수 채점 기준표 &amp; 공동 가채점)</span>
                   </div>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     설계서를 저장하고 HWPX로 출력한 뒤, [내부 표준화]에서 표본 답안을 공동 가채점하며 채점 신뢰도를 확보하세요.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
