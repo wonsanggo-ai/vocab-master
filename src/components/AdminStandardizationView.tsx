@@ -74,6 +74,7 @@ interface AdminStandardizationViewProps {
   onUpdateSettings: (next: AppSettings) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
   onGoToAssessment?: () => void;
+  currentTeacherId?: string;
   currentTeacherName?: string;
 }
 
@@ -113,10 +114,37 @@ function loadAvailablePlans(): AssessmentDesignPlan[] {
   return list;
 }
 
+const LEGACY_MOCK_TEACHERS = ['교사 A', '교사 B', '교사 C'];
+
+function isLegacyMockTeachersOnly(teachers: string[]): boolean {
+  return (
+    teachers.length === LEGACY_MOCK_TEACHERS.length &&
+    teachers.every((t, idx) => t === LEGACY_MOCK_TEACHERS[idx])
+  );
+}
+
 function loadSessions(): Record<string, StandardizationSession> {
   try {
     const raw = localStorage.getItem(STANDARDIZATION_STORAGE);
-    if (raw) return JSON.parse(raw) as Record<string, StandardizationSession>;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, StandardizationSession>;
+      const cleaned: Record<string, StandardizationSession> = {};
+      for (const [k, sess] of Object.entries(parsed)) {
+        if (sess && Array.isArray(sess.teachers) && isLegacyMockTeachersOnly(sess.teachers)) {
+          cleaned[k] = {
+            ...sess,
+            teachers: [],
+            samples: (sess.samples || []).map((s) => ({
+              ...s,
+              scoresByTeacher: {},
+            })),
+          };
+        } else {
+          cleaned[k] = sess;
+        }
+      }
+      return cleaned;
+    }
   } catch {
     // ignore
   }
@@ -154,7 +182,7 @@ function createDefaultSession(
   format: AssessmentFormat
 ): StandardizationSession {
   const task = getTaskFromPlan(plan, format);
-  const teachers = ['교사 A', '교사 B', '교사 C'];
+  const teachers: string[] = [];
   const taskSpecificRubric: TaskSpecificRubricRow[] = task.rubric.map((r) => ({
     criterionId: r.id,
     element: r.element,
@@ -167,6 +195,7 @@ function createDefaultSession(
   }));
 
   // Preload realistic handwritten written calibration bank by default for written tasks
+  // (without pre-populated mock teachers — teachers join explicitly by entering their own name)
   const matchedBank =
     format === 'written'
       ? STANDARDIZATION_SAMPLE_BANKS.find(
@@ -175,6 +204,10 @@ function createDefaultSession(
       : undefined;
 
   if (matchedBank) {
+    const cleanSamples = mapSampleBankToRubric(matchedBank, task.rubric).map((s) => ({
+      ...s,
+      scoresByTeacher: {},
+    }));
     return {
       id: `${plan.id}__${format}`,
       updatedAt: new Date().toISOString(),
@@ -182,24 +215,12 @@ function createDefaultSession(
       planTitle: plan.title,
       taskFormat: format,
       taskTitle: task.title,
-      teachers: [...matchedBank.teachers],
+      teachers,
       taskSpecificRubric,
-      samples: mapSampleBankToRubric(matchedBank, task.rubric),
+      samples: cleanSamples,
       generalAgreementNote: matchedBank.generalAgreementNote,
     };
   }
-
-  const defaultScoresFor = (levelIdx: number) => {
-    const map: Record<string, number> = {};
-    for (const r of task.rubric) {
-      const scores =
-        r.levelScores && r.levelScores.length === 4
-          ? r.levelScores
-          : computeDefaultLevelScores(r.points);
-      map[r.id] = scores[levelIdx] ?? scores[0];
-    }
-    return map;
-  };
 
   const samples: CalibrationSample[] = [
     {
@@ -207,11 +228,7 @@ function createDefaultSession(
       label: '표본 답안 1 (상위 예시)',
       excerpt: '주제에 맞는 핵심 어휘와 논리적 근거가 구체적으로 제시됨. 사소한 철자 오류 1건.',
       assignedBand: 'veryHigh',
-      scoresByTeacher: {
-        '교사 A': defaultScoresFor(0),
-        '교사 B': defaultScoresFor(0),
-        '교사 C': defaultScoresFor(1),
-      },
+      scoresByTeacher: {},
       consensusNote: '의사소통을 저해하지 않는 단순 오타 1~2건은 매우 높음 밴드 유지로 합의.',
     },
     {
@@ -219,11 +236,7 @@ function createDefaultSession(
       label: '표본 답안 2 (중상 경계)',
       excerpt: '핵심 주장은 명확하나 근거 예시가 1개로 다소 부족하고 연결어 사용이 단조로움.',
       assignedBand: 'high',
-      scoresByTeacher: {
-        '교사 A': defaultScoresFor(1),
-        '교사 B': defaultScoresFor(2),
-        '교사 C': defaultScoresFor(1),
-      },
+      scoresByTeacher: {},
       consensusNote: '근거가 1개 이상 구체적이면 높음, 단순 나열에 그치면 보통으로 구분.',
     },
   ];
@@ -248,6 +261,7 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
   onUpdateSettings,
   showToast,
   onGoToAssessment,
+  currentTeacherId,
   currentTeacherName,
 }) => {
   const [plans, setPlans] = useState<AssessmentDesignPlan[]>(() => loadAvailablePlans());
@@ -257,6 +271,8 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     loadSessions()
   );
   const [newTeacherName, setNewTeacherName] = useState('');
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [joinNameInput, setJoinNameInput] = useState('');
   const [activeSampleIdx, setActiveSampleIdx] = useState(0);
   const [isLoadingAiStd, setIsLoadingAiStd] = useState(false);
   const [aiStdFeedback, setAiStdFeedback] = useState<AiStandardizationCoachingFeedback | null>(null);
@@ -474,15 +490,50 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
     );
   };
 
-  const handleAddTeacher = () => {
-    if (!session) return;
-    const name = newTeacherName.trim() || `교사 ${String.fromCharCode(65 + session.teachers.length)}`;
-    if (session.teachers.includes(name)) {
-      showToast('이미 등록된 교사명입니다.', 'warning');
-      return;
+  const registerTeacherToSession = (rawName: string): boolean => {
+    if (!session) return false;
+    const name = rawName.trim();
+    if (!name) {
+      showToast('참가할 본인 성함을 입력해 주세요.', 'warning');
+      return false;
     }
-    saveSession({ ...session, teachers: [...session.teachers, name] });
-    setNewTeacherName('');
+    if (session.teachers.includes(name)) {
+      showToast(`"${name}" 선생님은 이미 참가 등록되어 있습니다.`, 'warning');
+      return false;
+    }
+    const zeroScoreMap: Record<string, number> = {};
+    for (const row of session.taskSpecificRubric) {
+      zeroScoreMap[row.criterionId] = 0;
+    }
+    const nextSession: StandardizationSession = {
+      ...session,
+      teachers: [...session.teachers, name],
+      samples: session.samples.map((s) => ({
+        ...s,
+        scoresByTeacher: {
+          ...s.scoresByTeacher,
+          [name]: { ...zeroScoreMap },
+        },
+      })),
+    };
+    saveSession(nextSession, `"${name}" 선생님이 내부 표준화에 참가했습니다. 표본 답안 채점을 시작해 주세요.`);
+    if (activeGasUrl) {
+      void saveSessionToDriveSheet(activeGasUrl, nextSession.id, nextSession);
+    }
+    return true;
+  };
+
+  const handleJoinStandardization = () => {
+    if (registerTeacherToSession(joinNameInput)) {
+      setJoinNameInput('');
+      setShowJoinModal(false);
+    }
+  };
+
+  const handleAddTeacher = () => {
+    if (registerTeacherToSession(newTeacherName)) {
+      setNewTeacherName('');
+    }
   };
 
   const handleAddSample = () => {
@@ -596,16 +647,28 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
 
   const handleLoadSampleBank = (bank: StandardizationSampleBank) => {
     if (!session || !currentTask) return;
-    const mappedSamples = mapSampleBankToRubric(bank, currentTask.rubric);
-    const mergedTeachers = Array.from(new Set([...bank.teachers, ...session.teachers]));
+    const zeroScoreMap: Record<string, number> = {};
+    for (const row of session.taskSpecificRubric) {
+      zeroScoreMap[row.criterionId] = 0;
+    }
+    const mappedSamples = mapSampleBankToRubric(bank, currentTask.rubric).map((s) => {
+      const scoresByTeacher: Record<string, Record<string, number>> = {};
+      for (const tName of session.teachers) {
+        scoresByTeacher[tName] = { ...zeroScoreMap };
+      }
+      return {
+        ...s,
+        scoresByTeacher,
+      };
+    });
     saveSession(
       {
         ...session,
-        teachers: mergedTeachers,
+        teachers: [...session.teachers],
         samples: mappedSamples,
         generalAgreementNote: bank.generalAgreementNote,
       },
-      `「${bank.title}」 표본 답안 ${mappedSamples.length}편(경계 사례 포함)을 불러왔습니다.`
+      `「${bank.title}」 표본 답안 ${mappedSamples.length}편을 불러왔습니다. 참여 교사가 직접 채점해 주세요.`
     );
     setActiveSampleIdx(0);
     setShowSampleBankDrawer(false);
@@ -825,34 +888,16 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {currentTeacherName && !session.teachers.includes(currentTeacherName) && (
-              <button
-                type="button"
-                onClick={() => {
-                  const defaultScoreMap: Record<string, number> = {};
-                  for (const row of session.taskSpecificRubric) {
-                    defaultScoreMap[row.criterionId] = row.points;
-                  }
-                  saveSession(
-                    {
-                      ...session,
-                      teachers: [...session.teachers, currentTeacherName],
-                      samples: session.samples.map((s) => ({
-                        ...s,
-                        scoresByTeacher: {
-                          ...s.scoresByTeacher,
-                          [currentTeacherName]: { ...defaultScoreMap },
-                        },
-                      })),
-                    },
-                    `현재 로그인한 "${currentTeacherName}" 채점 열을 추가했습니다.`
-                  );
-                }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold"
-              >
-                <Plus className="w-3.5 h-3.5" /> 내 이름({currentTeacherName}) 채점 열 추가
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setJoinNameInput('');
+                setShowJoinModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-xs transition"
+            >
+              <Users className="w-3.5 h-3.5" /> 내부표준화 참가하기
+            </button>
             {STANDARDIZATION_SAMPLE_BANKS.filter((b) => b.format === 'written').map((bank) => (
               <button
                 key={bank.id}
@@ -1432,12 +1477,25 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
             </p>
           </div>
           <div className="no-print flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setJoinNameInput('');
+                setShowJoinModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-xs transition"
+            >
+              <Users className="w-3.5 h-3.5" /> 내부표준화 참가하기
+            </button>
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={newTeacherName}
                 onChange={(e) => setNewTeacherName(e.target.value)}
-                placeholder="참여 교사명 추가..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAddTeacher();
+                }}
+                placeholder="본인 성함 직접 입력..."
                 className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs w-36"
               />
               <button
@@ -1445,7 +1503,7 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                 onClick={handleAddTeacher}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
               >
-                + 교사
+                + 참가
               </button>
             </div>
             <button
@@ -1461,13 +1519,17 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
         {/* Participating Teachers Chips */}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-bold text-slate-500 mr-1">참여 교사 ({session.teachers.length}명):</span>
-          {session.teachers.map((tName) => (
-            <span
-              key={tName}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-xs font-bold text-[#1B365D]"
-            >
-              {tName}
-              {session.teachers.length > 1 && (
+          {session.teachers.length === 0 ? (
+            <span className="text-xs text-amber-700 font-semibold">
+              아직 참가한 교사가 없습니다. [내부표준화 참가하기]를 눌러 본인 성함을 입력해 주세요.
+            </span>
+          ) : (
+            session.teachers.map((tName) => (
+              <span
+                key={tName}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-xs font-bold text-[#1B365D]"
+              >
+                {tName}
                 <button
                   type="button"
                   onClick={() =>
@@ -1481,9 +1543,9 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                 >
                   ×
                 </button>
-              )}
-            </span>
-          ))}
+              </span>
+            ))
+          )}
         </div>
 
         {/* Sample Selector Tabs */}
@@ -1704,7 +1766,29 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {session.teachers.map((tName, tIdx) => (
+                          {session.teachers.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={session.taskSpecificRubric.length + 2}
+                                className="py-6 px-4 text-center space-y-2.5 bg-slate-50/70"
+                              >
+                                <p className="text-xs font-bold text-slate-600">
+                                  참가 등록된 교사가 아직 없습니다. 본인 성함을 입력해 내부표준화에 참가하세요.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setJoinNameInput('');
+                                    setShowJoinModal(true);
+                                  }}
+                                  className="no-print inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-xs transition"
+                                >
+                                  <Users className="w-3.5 h-3.5" /> 내부표준화 참가하기
+                                </button>
+                              </td>
+                            </tr>
+                          ) : (
+                            session.teachers.map((tName, tIdx) => (
                             <tr key={tName}>
                               <td className="py-1.5 px-2.5 font-bold text-[#1B365D] border-r border-slate-200 whitespace-nowrap">
                                 {tName}
@@ -1752,7 +1836,8 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
                                 {teacherTotals[tIdx]}점
                               </td>
                             </tr>
-                          ))}
+                          ))
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -1810,6 +1895,70 @@ export const AdminStandardizationView: React.FC<AdminStandardizationViewProps> =
           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs leading-relaxed"
         />
       </section>
+
+      {/* Join Internal Standardization Modal */}
+      {showJoinModal && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowJoinModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl p-5 sm:p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-extrabold text-[#1B365D] flex items-center gap-2">
+                  <Users className="w-5 h-5 text-[#005596]" />
+                  내부표준화 참가하기
+                </h3>
+                {(currentTeacherId || currentTeacherName) && (
+                  <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#005596]">
+                    로그인: {currentTeacherId || currentTeacherName}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                선택된 평가 <strong>[{session.taskTitle}]</strong>의 공동 가채점에 참가합니다.
+                채점표에 표시될 <strong>본인 성함</strong>을 입력해 주세요.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">참가 교사 성함</label>
+              <input
+                type="text"
+                autoFocus
+                value={joinNameInput}
+                onChange={(e) => setJoinNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleJoinStandardization();
+                }}
+                placeholder="본인 성함을 입력하세요 (예: 홍길동)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-[#005596] focus:outline-none text-sm font-semibold"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowJoinModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={handleJoinStandardization}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B365D] hover:bg-[#005596] text-white text-xs font-extrabold shadow-xs transition"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                참가 등록
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1403,6 +1403,9 @@ export default function App() {
                     onUpdateSettings={(next) => setSettings(next)}
                     showToast={showToast}
                     onGoToAssessment={() => navigateAdminTab('assessment')}
+                    currentTeacherId={
+                      session.role === 'admin' ? session.teacherId : undefined
+                    }
                     currentTeacherName={
                       session.role === 'admin' ? session.teacherName : undefined
                     }
